@@ -31,7 +31,8 @@ const MainApp = () => {
     role: userRole,
     tab: getDefaultTabForRole(userRole)
   }));
-  const activeTab = tabState.role === userRole ? tabState.tab : getDefaultTabForRole(userRole);
+  const tabSelection = tabState.role === userRole ? tabState : null;
+  const activeTab = tabSelection?.tab ?? getDefaultTabForRole(userRole);
   const setActiveTab = useCallback(
     (tab) => {
       setTabState({ role: userRole, tab });
@@ -275,7 +276,7 @@ const MainApp = () => {
       >
         {isGuestView ? (
           <HomeGuest
-            activeTab={activeTab}
+            tabSelection={tabSelection}
             onSelectActivity={handleSelectActivity}
             onOpenRegister={openUserRegister}
           />

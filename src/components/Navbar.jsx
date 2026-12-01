@@ -21,6 +21,7 @@ import {
 
 export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, onOpenCreateActivity }) => {
   const { userRole, currentUser, logout, notifications } = useApp();
+  const isGuest = userRole === 'guest';
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const profileDropdownRef = useRef(null);
@@ -75,34 +76,45 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
     <>
       <nav className="bg-white/98 backdrop-blur-md border-b border-[#0d530e]/10 shadow-[0_2px_12px_rgba(13,83,14,0.05)] sticky top-0 z-40 transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-2 h-20">
+          <div className={`flex items-center justify-between gap-x-2 ${isGuest ? 'flex-wrap lg:h-20 lg:flex-nowrap' : 'h-20'}`}>
             {/* Circular Emblem Logo matching Volunteer Vietnam */}
-            <div className="flex items-center gap-2.5 cursor-pointer group shrink-0" onClick={handleLogoClick}>
-              <div className="w-10 h-10 rounded-full bg-white border-2 border-[#0d530e] flex items-center justify-center text-[#0d530e] shadow-[0_4px_12px_rgba(13,83,14,0.12)] group-hover:bg-[#0d530e] group-hover:text-white transition-colors">
+            <div className={`flex items-center gap-2.5 cursor-pointer group shrink-0 ${isGuest ? 'max-sm:gap-2' : ''}`} onClick={handleLogoClick}>
+              <div className={`size-10 rounded-full bg-white border-2 border-[#0d530e] flex items-center justify-center text-[#0d530e] shadow-[0_4px_12px_rgba(13,83,14,0.12)] group-hover:bg-[#0d530e] group-hover:text-white transition-colors ${isGuest ? 'max-sm:size-8' : ''}`}>
                 <HeartHandshake className="w-5 h-5" />
               </div>
               <div>
-                <span className="text-lg font-bold text-[#0d530e] tracking-tight block leading-none">
+                <span className={`text-lg font-bold text-[#0d530e] tracking-tight block leading-none ${isGuest ? 'max-sm:text-base' : ''}`}>
                   V-Connect
                 </span>
                 <span className={`text-[9.5px] uppercase font-semibold tracking-wider text-[#5a6b5c] mt-1 ${
                   userRole === 'admin' || userRole === 'organization' ? 'hidden 2xl:block' : 'block'
-                }`}>
+                } ${isGuest ? 'max-sm:hidden lg:max-xl:hidden' : ''}`}>
                   Cổng Kết Nối Tình Nguyện
                 </span>
               </div>
             </div>
 
             {/* Navigation links based on role */}
-            <div className={`hidden lg:flex items-center ${userRole === 'admin' ? 'gap-0.5' : 'gap-1'}`}>
+            <div
+              className={isGuest
+                ? 'order-last flex w-full items-center gap-1 overflow-x-auto pb-2 lg:order-0 lg:w-auto lg:overflow-visible lg:pb-0'
+                : `hidden lg:flex items-center ${userRole === 'admin' ? 'gap-0.5' : 'gap-1'}`}
+            >
               {/* Guest Nav */}
-              {userRole === 'guest' && (
+              {isGuest && (
                 <>
                   <button
                     onClick={() => setActiveTab('home')}
                     className={navLinkClass(activeTab === 'home')}
                   >
                     Trang Chủ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('stories')}
+                    className={navLinkClass(activeTab === 'stories')}
+                  >
+                    Câu chuyện
                   </button>
                   <button
                     onClick={() => setActiveTab('explore')}
@@ -256,7 +268,7 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
             </div>
 
             {/* Right section */}
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className={`flex items-center gap-2.5 shrink-0 ${isGuest ? 'h-16 lg:h-auto' : ''}`}>
               {/* Organization Quick Create Button */}
               {userRole === 'organization' && (
                 <button
@@ -285,17 +297,17 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
               )}
 
               {/* User Avatar & Dropdown or Pill CTAs */}
-              {userRole === 'guest' ? (
-                <div className="flex items-center gap-2.5">
+              {isGuest ? (
+                <div className="flex items-center gap-1 sm:gap-2.5">
                   <button
                     onClick={onOpenLogin}
-                    className="vv-btn-outline px-5 py-2 text-xs sm:text-[13px] font-bold tracking-wide cursor-pointer"
+                    className="vv-btn-outline px-2 py-2 text-xs sm:px-5 sm:text-[13px] lg:px-3 xl:px-5 font-bold tracking-wide whitespace-nowrap cursor-pointer"
                   >
                     Đăng Nhập
                   </button>
                   <button
                     onClick={onOpenRegister}
-                    className="vv-btn-primary px-5 py-2.5 text-xs sm:text-[13px] font-bold tracking-wide shadow-sm cursor-pointer"
+                    className="vv-btn-primary px-2 py-2.5 text-xs sm:px-5 sm:text-[13px] lg:px-3 xl:px-5 font-bold tracking-wide whitespace-nowrap shadow-sm cursor-pointer"
                   >
                     Đăng Ký
                   </button>

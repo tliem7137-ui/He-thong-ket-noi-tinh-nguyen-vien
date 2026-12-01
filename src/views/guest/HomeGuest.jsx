@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/useApp';
 import { ActivityCard } from '../../components/ActivityCard';
+import { StoriesGuest } from './StoriesGuest';
 import {
   Search,
   Award,
@@ -13,7 +14,7 @@ import {
   Compass
 } from 'lucide-react';
 
-export const HomeGuest = ({ activeTab = 'home', onSelectActivity, onOpenRegister }) => {
+export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) => {
   const { activities, categories, locations, organizations } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -22,7 +23,9 @@ export const HomeGuest = ({ activeTab = 'home', onSelectActivity, onOpenRegister
   const [selectedStatus, setSelectedStatus] = useState('all');
 
   useEffect(() => {
+    const activeTab = tabSelection?.tab ?? 'home';
     const sectionMap = {
+      stories: 'stories-section',
       explore: 'search-section',
       organizations: 'orgs-section',
       about: 'workflow-section'
@@ -33,7 +36,7 @@ export const HomeGuest = ({ activeTab = 'home', onSelectActivity, onOpenRegister
     } else if (activeTab === 'home') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [activeTab]);
+  }, [tabSelection]);
 
   // Filter approved public activities
   const publicActivities = activities.filter((a) => a.approvalStatus === 'approved' && a.status !== 'cancelled');
@@ -134,8 +137,10 @@ export const HomeGuest = ({ activeTab = 'home', onSelectActivity, onOpenRegister
         </div>
       </section>
 
+      <StoriesGuest />
+
       {/* 3. Workflow Infographic Band (Crisp White) */}
-      <section id="workflow-section" className="bg-white py-16 sm:py-20 scroll-mt-20">
+      <section id="workflow-section" className="bg-white py-16 sm:py-20 scroll-mt-28 lg:scroll-mt-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-12">
             <span className="text-xs font-bold text-[#d49b11] uppercase tracking-widest">Chu Trình Hoạt Động</span>
@@ -177,7 +182,7 @@ export const HomeGuest = ({ activeTab = 'home', onSelectActivity, onOpenRegister
       </section>
 
       {/* 4. Search & Explore Activities Band (Soft Mint Gradient) */}
-      <section id="search-section" className="vv-section-mint py-16 sm:py-20 scroll-mt-20 border-y border-[#0d530e]/8">
+      <section id="search-section" className="vv-section-mint py-16 sm:py-20 scroll-mt-28 lg:scroll-mt-20 border-y border-[#0d530e]/8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           <div className="flex flex-col md:flex-row items-start md:items-end justify-between gap-4">
             <div>
@@ -285,7 +290,7 @@ export const HomeGuest = ({ activeTab = 'home', onSelectActivity, onOpenRegister
       </section>
 
       {/* 5. Verified Organizations Shelf (Volunteer Vietnam Forest Green Callout Banner) */}
-      <section id="orgs-section" className="bg-white py-16 sm:py-20 scroll-mt-20">
+      <section id="orgs-section" className="bg-white py-16 sm:py-20 scroll-mt-28 lg:scroll-mt-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="vv-cta-banner relative overflow-hidden text-white rounded-3xl p-8 sm:p-12 shadow-[0_18px_42px_rgba(13,83,14,0.18)]">
             <div className="pointer-events-none absolute -top-24 -right-20 w-72 h-72 rounded-full bg-[#eaae1a]/15 blur-3xl" />
