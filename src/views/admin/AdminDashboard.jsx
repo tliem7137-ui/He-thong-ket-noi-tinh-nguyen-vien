@@ -1,3 +1,4 @@
+import { enumLabel, formatDateVN, formatDateTimeVN } from '../../data/participation';
 import React, { useState } from 'react';
 import { useApp } from '../../context/useApp';
 import { useModalClose } from '../../hooks/useModalClose';
@@ -26,14 +27,18 @@ const AdminSettingsForm = ({ settings, onSave }) => {
   const [sysApprovalDays, setSysApprovalDays] = useState(settings?.defaultApprovalDays || 3);
   const [sysMaxRegistrations, setSysMaxRegistrations] = useState(settings?.maxRegistrationsPerVolunteer || 5);
   const [sysGuidelines, setSysGuidelines] = useState(settings?.generalGuidelines || '');
+  const [saving, setSaving] = useState(false);
 
-  const handleSaveSettings = (e) => {
+  const handleSaveSettings = async (e) => {
     e.preventDefault();
-    onSave({
+    if (saving) return;
+    setSaving(true);
+    await onSave({
       defaultApprovalDays: Number(sysApprovalDays),
       maxRegistrationsPerVolunteer: Number(sysMaxRegistrations),
       generalGuidelines: sysGuidelines
     });
+    setSaving(false);
   };
 
   return (
@@ -41,7 +46,7 @@ const AdminSettingsForm = ({ settings, onSave }) => {
       <div>
         <h3 className="font-bold text-[#0d530e] text-lg flex items-center gap-2">
           <Settings className="w-5 h-5 text-[#0d530e]" />
-          Cấu Hình Tham Số Hệ Thống (Chức năng 16 Admin)
+          Cấu Hình Tham Số Hệ Thống
         </h3>
         <p className="text-xs text-[#5a6b5c] mt-0.5">
           Điều chỉnh thời gian duyệt mặc định, giới hạn lượt đăng ký và quy chế chung
@@ -86,10 +91,10 @@ const AdminSettingsForm = ({ settings, onSave }) => {
         </div>
 
         <button
-          type="submit"
+          type="submit" disabled={saving}
           className="vv-btn-primary px-7 py-2.5 font-bold shadow-sm cursor-pointer"
         >
-          Lưu Cấu Hình Hệ Thống
+          {saving ? 'Đang lưu…' : 'Lưu Cấu Hình Hệ Thống'}
         </button>
       </form>
     </div>
@@ -104,7 +109,7 @@ export const AdminDashboard = ({
   const {
     volunteers,
     organizations,
-    activities,
+    activities: allActivities,
     registrations,
     categories,
     locations,
@@ -131,9 +136,10 @@ export const AdminDashboard = ({
   } = useApp();
 
   // Pending lists
-  const pendingVolunteers = volunteers.filter((v) => v.status === 'pending' || v.status === 'PENDING');
-  const pendingOrganizations = organizations.filter((o) => o.status === 'pending' || o.status === 'PENDING');
-  const pendingActivities = activities.filter((a) => a.approvalStatus === 'pending' || a.status === 'DRAFT');
+  const activities = allActivities.filter((activity) => !activity.archived);
+  const pendingVolunteers = volunteers.filter((v) => v.status?.toUpperCase() === 'PENDING');
+  const pendingOrganizations = organizations.filter((o) => o.status?.toUpperCase() === 'PENDING');
+  const pendingActivities = activities.filter((a) => a.approvalStatus === 'pending');
 
   // Broadcast modal state
   const [broadcastTarget, setBroadcastTarget] = useState('all');
@@ -189,11 +195,13 @@ export const AdminDashboard = ({
     ? (reviews.reduce((acc, r) => acc + (Number(r.rating) || 0), 0) / reviews.length).toFixed(1)
     : '5.0';
 
-  const matchesUserStatus = (status, filter, isOrg) => {
-    if (filter === 'all') return true;
-    if (filter === 'active_or_approved') return isOrg ? status === 'active' : status === 'approved';
-    return status === filter;
-  };
+  const userStatus = (value) => ({
+    ACTIVE: 'active_or_approved', APPROVED: 'active_or_approved',
+    LOCKED: 'locked', SUSPENDED: 'locked', DISABLED: 'rejected',
+    REJECTED: 'rejected', PENDING: 'pending'
+  })[value?.toUpperCase()];
+
+  const matchesUserStatus = (value, filter) => filter === 'all' || userStatus(value) === filter;
 
   const filteredVolunteers = volunteers.filter((vol) => {
     const q = userSearch.trim().toLowerCase();
@@ -202,7 +210,7 @@ export const AdminDashboard = ({
       (vol.fullName || '').toLowerCase().includes(q) ||
       (vol.email || '').toLowerCase().includes(q) ||
       (vol.phone || '').toLowerCase().includes(q);
-    return matchText && matchesUserStatus(vol.status, userStatusFilter, false);
+    return matchText && matchesUserStatus(vol.status, userStatusFilter);
   });
 
   const filteredOrganizations = organizations.filter((org) => {
@@ -214,7 +222,7 @@ export const AdminDashboard = ({
       (org.phone || '').toLowerCase().includes(q) ||
       (org.licenseNumber || '').toLowerCase().includes(q) ||
       (org.representative || '').toLowerCase().includes(q);
-    return matchText && matchesUserStatus(org.status, userStatusFilter, true);
+    return matchText && matchesUserStatus(org.rejectedReason ? 'REJECTED' : org.status, userStatusFilter);
   });
 
   const filteredActivities = activities.filter((act) => {
@@ -242,41 +250,43 @@ export const AdminDashboard = ({
     }
   };
 
-  const handleConfirmReason = () => {
+  const handleConfirmReason = async () => {
     if (!reasonDialogData || !reasonInput.trim()) return;
     const trimmed = reasonInput.trim();
+    let result;
     if (reasonDialogData.mode === 'request_edit') {
-      requestActivityEdit(reasonDialogData.id, trimmed);
+      result = await requestActivityEdit(reasonDialogData.id, trimmed);
     } else if (reasonDialogData.type === 'vol') {
-      rejectUser(reasonDialogData.id, 'volunteer', trimmed);
+      result = await rejectUser(reasonDialogData.id, 'volunteer', trimmed);
     } else if (reasonDialogData.type === 'org') {
-      rejectUser(reasonDialogData.id, 'organization', trimmed);
+      result = await rejectUser(reasonDialogData.id, 'organization', trimmed);
     } else if (reasonDialogData.type === 'act') {
-      rejectActivity(reasonDialogData.id, trimmed);
+      result = await rejectActivity(reasonDialogData.id, trimmed);
     }
-    closeReasonDialog();
+    if (result?.success) closeReasonDialog();
   };
 
   const handleConfirmAction = async () => {
     if (!confirmDialog || confirmLoading) return;
     setConfirmLoading(true);
+    let result;
     try {
       if (confirmDialog.action === 'delete_vol') {
-        await deleteUser(confirmDialog.id, 'volunteer');
+        result = await deleteUser(confirmDialog.id, 'volunteer');
       } else if (confirmDialog.action === 'delete_org') {
-        await deleteUser(confirmDialog.id, 'organization');
+        result = await deleteUser(confirmDialog.id, 'organization');
       } else if (confirmDialog.action === 'delete_act') {
-        await deleteActivityByAdmin(confirmDialog.id);
+        result = await deleteActivityByAdmin(confirmDialog.id);
       } else if (confirmDialog.action === 'delete_cat') {
-        await deleteCategory(confirmDialog.id);
+        result = await deleteCategory(confirmDialog.id);
       } else if (confirmDialog.action === 'delete_loc') {
-        await deleteLocation(confirmDialog.id);
+        result = await deleteLocation(confirmDialog.id);
       } else if (confirmDialog.action === 'reset') {
-        await resetToInitialData();
+        result = await resetToInitialData();
       }
     } finally {
       setConfirmLoading(false);
-      closeConfirmDialog();
+      if (result?.success) closeConfirmDialog();
     }
   };
 
@@ -291,26 +301,29 @@ export const AdminDashboard = ({
     }
   };
 
-  const handleBroadcastSubmit = (e) => {
+  const handleBroadcastSubmit = async (e) => {
     e.preventDefault();
     if (!broadcastTitle.trim() || !broadcastMsg.trim()) return;
-    sendSystemBroadcast(broadcastTarget, broadcastTitle, broadcastMsg);
+    const result = await sendSystemBroadcast(broadcastTarget, broadcastTitle, broadcastMsg);
+    if (!result.success) return;
     setBroadcastTitle('');
     setBroadcastMsg('');
   };
 
-  const handleAddCategorySubmit = (e) => {
+  const handleAddCategorySubmit = async (e) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
-    addCategory(newCatName.trim(), 'Heart', newCatDesc.trim());
+    const result = await addCategory(newCatName.trim(), 'Heart', newCatDesc.trim());
+    if (!result.success) return;
     setNewCatName('');
     setNewCatDesc('');
   };
 
-  const handleAddLocationSubmit = (e) => {
+  const handleAddLocationSubmit = async (e) => {
     e.preventDefault();
     if (!newLocName.trim()) return;
-    addLocation(newLocName.trim(), newLocCode.trim().toUpperCase() || 'TP');
+    const result = await addLocation(newLocName.trim(), newLocCode.trim().toUpperCase() || 'TP');
+    if (!result.success) return;
     setNewLocName('');
     setNewLocCode('');
   };
@@ -350,7 +363,7 @@ export const AdminDashboard = ({
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Bảng Quản Trị Hệ Thống (Admin Control Panel)</h1>
               </div>
               <p className="text-xs text-[#b9cdc0] mt-1.5">
-                Giám sát, phê duyệt, quản lý toàn bộ dữ liệu và cấu hình hệ thống V-Connect (Quy trình 8)
+                Giám sát, phê duyệt, quản lý toàn bộ dữ liệu và cấu hình hệ thống V-Connect
               </p>
             </div>
 
@@ -499,7 +512,7 @@ export const AdminDashboard = ({
               <div className="p-3.5 rounded-2xl bg-[#f7f9f7] border border-[#e8f2ed] flex items-center justify-between">
                 <span className="text-[#5a6b5c]">Tổ chức đã xác minh pháp lý:</span>
                 <span className="font-bold text-[#0d530e]">
-                  {organizations.filter((o) => o.status === 'ACTIVE' || o.status === 'active').length}/{organizations.length} đơn vị
+                  {organizations.filter((o) => o.status?.toUpperCase() === 'ACTIVE').length}/{organizations.length} đơn vị
                 </span>
               </div>
               <div className="p-3.5 rounded-2xl bg-[#f7f9f7] border border-[#e8f2ed] flex items-center justify-between">
@@ -526,7 +539,7 @@ export const AdminDashboard = ({
               Hàng Đợi Phê Duyệt Hồ Sơ &amp; Hoạt Động Mới
             </h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
-              Duyệt tài khoản TNV mới (Quy trình 1.7), xác minh pháp lý tổ chức (Quy trình 1.7) và kiểm duyệt hoạt động (Quy trình 3.8)
+              Duyệt tài khoản TNV mới, xác minh pháp lý tổ chức và kiểm duyệt hoạt động
             </p>
           </div>
 
@@ -550,9 +563,12 @@ export const AdminDashboard = ({
                     </span>
                     <h5 className="font-bold text-sm text-[#1f2d20] mt-1">{act.title}</h5>
                     <p className="text-[#445447]">
-                      📅 {new Date(act.startDate).toLocaleDateString('vi-VN')} • 📍 {act.locationName} - {act.specificAddress}
+                      📅 {formatDateVN(act.startDate)} • 📍 {act.locationName} - {act.specificAddress}
                     </p>
                     <p className="text-[#5a6b5c] line-clamp-1">{act.description}</p>
+                    {(act.updatedAt || act.createdAt) && (
+                      <p className="text-[#5a6b5c]">Hạn xử lý theo cấu hình: {formatDateVN(new Date(act.updatedAt || act.createdAt).getTime() + settings.defaultApprovalDays * 86400000)}</p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -686,7 +702,7 @@ export const AdminDashboard = ({
           <div>
             <h3 className="font-bold text-[#0d530e] text-lg flex items-center gap-2">
               <Users className="w-5 h-5 text-[#0d530e]" />
-              Quản Lý Người Dùng &amp; Phân Quyền (Chức năng 3 &amp; 5 của Admin)
+              Quản Lý Người Dùng &amp; Phân Quyền
             </h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
               Kiểm tra thông tin, khóa tài khoản vi phạm (có cảnh báo ràng buộc) hoặc xóa tài khoản
@@ -751,24 +767,24 @@ export const AdminDashboard = ({
                         <td className="p-3.5 font-bold text-[#0d530e]">{vol.totalHours || 0} giờ</td>
                         <td className="p-3.5">
                           <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            vol.status === 'approved' ? 'bg-[#e8f2ed] text-[#0d530e]' :
-                            vol.status === 'locked' ? 'bg-rose-100 text-rose-800' :
-                            vol.status === 'rejected' ? 'bg-rose-100 text-rose-800' : 'bg-[#fef8e6] text-[#8a6100]'
+                            userStatus(vol.status) === 'active_or_approved' ? 'bg-[#e8f2ed] text-[#0d530e]' :
+                            userStatus(vol.status) === 'locked' ? 'bg-rose-100 text-rose-800' :
+                            userStatus(vol.status) === 'rejected' ? 'bg-rose-100 text-rose-800' : 'bg-[#fef8e6] text-[#8a6100]'
                           }`}>
-                            {vol.status === 'approved' ? 'Hoạt động' :
-                             vol.status === 'locked' ? 'Đã bị khóa' :
-                             vol.status === 'rejected' ? 'Bị từ chối' : 'Chờ duyệt'}
+                            {userStatus(vol.status) === 'active_or_approved' ? 'Hoạt động' :
+                             userStatus(vol.status) === 'locked' ? 'Đã bị khóa' :
+                             userStatus(vol.status) === 'rejected' ? 'Bị từ chối' : 'Chờ duyệt'}
                           </span>
                         </td>
                         <td className="p-3.5 text-right space-x-1.5">
                           <button
                             onClick={() => toggleUserLock(vol.id, 'volunteer')}
                             className={`p-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-                              vol.status === 'locked' ? 'bg-[#e8f2ed] text-[#0d530e]' : 'bg-[#fef8e6] text-[#8a6100]'
+                              userStatus(vol.status) === 'locked' ? 'bg-[#e8f2ed] text-[#0d530e]' : 'bg-[#fef8e6] text-[#8a6100]'
                             }`}
-                            title={vol.status === 'locked' ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
+                            title={userStatus(vol.status) === 'locked' ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
                           >
-                            {vol.status === 'locked' ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                            {userStatus(vol.status) === 'locked' ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                           </button>
                           <button
                             onClick={() =>
@@ -776,7 +792,7 @@ export const AdminDashboard = ({
                                 action: 'delete_vol',
                                 id: vol.id,
                                 title: 'Xác nhận xóa tài khoản Tình nguyện viên',
-                                description: `Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản "${vol.fullName}" (${vol.email})? Các dữ liệu đăng ký liên quan có thể bị ảnh hưởng.`,
+                                description: `Bạn có chắc chắn muốn gỡ tài khoản "${vol.fullName}" (${vol.email})? Các dữ liệu đăng ký liên quan có thể bị ảnh hưởng.`,
                                 confirmLabel: 'Xóa Tài Khoản'
                               })
                             }
@@ -827,31 +843,31 @@ export const AdminDashboard = ({
                         <td className="p-3.5 text-[#5a6b5c]">{org.type}</td>
                         <td className="p-3.5">
                           <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            org.status === 'active' ? 'bg-[#e8f2ed] text-[#0d530e]' :
-                            org.status === 'locked' || org.status === 'rejected' ? 'bg-rose-100 text-rose-800' : 'bg-[#fef8e6] text-[#8a6100]'
+                            userStatus(org.status) === 'active_or_approved' ? 'bg-[#e8f2ed] text-[#0d530e]' :
+                            userStatus(org.status) === 'locked' || Boolean(org.rejectedReason) || userStatus(org.status) === 'rejected' ? 'bg-rose-100 text-rose-800' : 'bg-[#fef8e6] text-[#8a6100]'
                           }`}>
-                            {org.status === 'active' ? 'Đã xác minh' :
-                             org.status === 'locked' ? 'Bị khóa' :
-                             org.status === 'rejected' ? 'Bị từ chối' : 'Chờ xác minh'}
+                            {userStatus(org.status) === 'active_or_approved' ? 'Đã xác minh' :
+                             org.rejectedReason || userStatus(org.status) === 'rejected' ? 'Bị từ chối' :
+                             userStatus(org.status) === 'locked' ? 'Bị khóa' : 'Chờ xác minh'}
                           </span>
                         </td>
                         <td className="p-3.5 text-right space-x-1.5">
                           <button
                             onClick={() => toggleUserLock(org.id, 'organization')}
                             className={`p-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-                              org.status === 'locked' ? 'bg-[#e8f2ed] text-[#0d530e]' : 'bg-[#fef8e6] text-[#8a6100]'
+                              userStatus(org.status) === 'locked' ? 'bg-[#e8f2ed] text-[#0d530e]' : 'bg-[#fef8e6] text-[#8a6100]'
                             }`}
-                            title={org.status === 'locked' ? 'Mở khóa' : 'Khóa tổ chức'}
+                            title={userStatus(org.status) === 'locked' ? 'Mở khóa' : 'Khóa tổ chức'}
                           >
-                            {org.status === 'locked' ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                            {userStatus(org.status) === 'locked' ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                           </button>
                           <button
                             onClick={() =>
                               setConfirmDialog({
                                 action: 'delete_org',
                                 id: org.id,
-                                title: 'Xác nhận xóa Đơn vị Tổ chức',
-                                description: `Bạn có chắc chắn muốn xóa vĩnh viễn tổ chức "${org.name}" (GP: ${org.licenseNumber})? Lưu ý: Tổ chức đang có hoạt động sẽ bị chặn xóa theo ràng buộc dữ liệu.`,
+                                title: 'Xác nhận gỡ đơn vị tổ chức',
+                                description: `Bạn có chắc chắn muốn gỡ tổ chức "${org.name}" (GP: ${org.licenseNumber})? Lưu ý: Hãy xử lý các chương trình đang hoạt động trước khi gỡ tổ chức.`,
                                 confirmLabel: 'Xóa Tổ Chức'
                               })
                             }
@@ -875,7 +891,7 @@ export const AdminDashboard = ({
       {activeSubTab === 'activities' && (
         <div className="vv-card p-6 sm:p-8 space-y-6">
           <div>
-            <h3 className="font-bold text-[#0d530e] text-lg">Quản Lý Toàn Bộ Hoạt Động (Chức năng 7 Admin)</h3>
+            <h3 className="font-bold text-[#0d530e] text-lg">Quản Lý Toàn Bộ Hoạt Động</h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
               Kiểm tra nội dung, xóa hoạt động vi phạm (tự động gửi thông báo đến các TNV đã đăng ký)
             </p>
@@ -936,14 +952,14 @@ export const AdminDashboard = ({
                         <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${badge.cls}`}>
                           {badge.text}
                         </span>
-                        {act.status === 'cancelled' && (
+                        {act.status?.toUpperCase() === 'CANCELLED' && (
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
-                            Đã hủy
+                            {enumLabel(act.status)}
                           </span>
                         )}
-                        {act.status === 'completed' && (
+                        {act.status?.toUpperCase() === 'COMPLETED' && (
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#e8f2ed] text-[#5a6b5c]">
-                            Đã hoàn thành
+                            {enumLabel(act.status)}
                           </span>
                         )}
                       </div>
@@ -995,7 +1011,7 @@ export const AdminDashboard = ({
           <div className="vv-card p-6 space-y-4">
             <h3 className="font-bold text-[#0d530e] text-base flex items-center gap-2">
               <FolderTree className="w-5 h-5 text-[#0d530e]" />
-              Quản Lý Danh Mục Lĩnh Vực (Chức năng 10)
+              Quản Lý Danh Mục Lĩnh Vực
             </h3>
             <p className="text-xs text-[#5a6b5c]">
               Ràng buộc an toàn: Không cho phép xóa danh mục đang có hoạt động sử dụng.
@@ -1055,7 +1071,7 @@ export const AdminDashboard = ({
           <div className="vv-card p-6 space-y-4">
             <h3 className="font-bold text-[#0d530e] text-base flex items-center gap-2">
               <MapPin className="w-5 h-5 text-[#d49b11]" />
-              Quản Lý Địa Điểm / Tỉnh Thành (Chức năng 11)
+              Quản Lý Địa Điểm / Tỉnh Thành
             </h3>
             <p className="text-xs text-[#5a6b5c]">
               Phân vùng phục vụ cho việc tìm kiếm hoạt động theo khu vực.
@@ -1120,7 +1136,7 @@ export const AdminDashboard = ({
           <div>
             <h3 className="font-bold text-[#0d530e] text-lg flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[#0d530e]" />
-              Quản Lý Đánh Giá &amp; Khiếu Nại Của Người Dùng (Chức năng 13)
+              Quản Lý Đánh Giá &amp; Khiếu Nại Của Người Dùng
             </h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
               Xem xét phản ánh của tình nguyện viên, đánh dấu đã xử lý và gửi ghi chú phản hồi
@@ -1170,7 +1186,7 @@ export const AdminDashboard = ({
                     )}
 
                     <div className="flex items-center justify-between pt-1">
-                      <span className="text-[10px] text-[#5a6b5c]">Gửi lúc: {fb.createdAt}</span>
+                      <span className="text-[10px] text-[#5a6b5c]">Gửi lúc: {formatDateTimeVN(fb.createdAt)}</span>
                       {!isResolved && (
                         <button
                           onClick={() => {
@@ -1198,7 +1214,7 @@ export const AdminDashboard = ({
           <div>
             <h3 className="font-bold text-[#0d530e] text-lg flex items-center gap-2">
               <Bell className="w-5 h-5 text-[#0d530e]" />
-              Gửi Thông Báo Hệ Thống (Chức năng 12 Admin)
+              Gửi Thông Báo Hệ Thống
             </h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
               Phát thông điệp quan trọng, chính sách mới hoặc cảnh báo tới người dùng toàn hệ thống
@@ -1214,8 +1230,8 @@ export const AdminDashboard = ({
                 className="vv-input w-full p-2.5 font-medium"
               >
                 <option value="all">Tất cả người dùng (TNV &amp; Tổ chức)</option>
-                <option value="volunteers">Chỉ Tình nguyện viên</option>
-                <option value="organizations">Chỉ Đơn vị Tổ chức</option>
+                <option value="volunteer">Chỉ Tình nguyện viên</option>
+                <option value="organization">Chỉ Đơn vị Tổ chức</option>
               </select>
             </div>
 
@@ -1295,11 +1311,11 @@ export const AdminDashboard = ({
         </div>
       )}
 
-      {/* TAB: AUDIT LOGS (QT08) */}
+      {/* TAB: AUDIT LOGS */}
       {activeSubTab === 'audit_logs' && (
         <div className="vv-card p-6 sm:p-8 space-y-4">
           <div>
-            <h3 className="font-bold text-[#0d530e] text-lg">Nhật Ký Hoạt Động Hệ Thống (audit_logs - QT08)</h3>
+            <h3 className="font-bold text-[#0d530e] text-lg">Nhật Ký Hoạt Động Hệ Thống</h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
               Lưu vết bất biến các thao tác nghiệp vụ và bảo mật trực tiếp từ SQL Server
             </p>
@@ -1320,7 +1336,7 @@ export const AdminDashboard = ({
                 {auditLogs.map((log) => (
                   <tr key={log.audit_id} className="hover:bg-[#f5f9f7]">
                     <td className="py-2.5 px-3 whitespace-nowrap text-slate-500">
-                      {new Date(log.event_time).toLocaleString('vi-VN')}
+                      {formatDateTimeVN(log.event_time)}
                     </td>
                     <td className="py-2.5 px-3 font-semibold text-slate-800">
                       {log.actor_name || log.actor_email || 'Hệ thống'}
@@ -1331,7 +1347,7 @@ export const AdminDashboard = ({
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         log.result === 'SUCCESS' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
                       }`}>
-                        {log.result}
+                        {log.result === 'SUCCESS' ? 'Thành công' : 'Thất bại'}
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-slate-600">{log.reason || '-'}</td>

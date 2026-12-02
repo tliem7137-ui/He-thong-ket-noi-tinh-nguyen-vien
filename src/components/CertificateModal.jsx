@@ -1,29 +1,17 @@
+import { canPrintCertificate, formatDateVN } from '../data/participation';
 import React, { useRef } from 'react';
 import { useModalClose } from '../hooks/useModalClose';
 import { Award, Printer, ShieldCheck, X, Sparkles } from 'lucide-react';
-
-const buildFallbackCertCode = (registration, activity) => {
-  const cleanReg = String(registration?.id || 'REG').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  const cleanAct = String(activity?.id || registration?.activityId || 'ACT').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return `VCN-CERT-${cleanReg}-${cleanAct}`;
-};
-
-const formatIssueDate = (rawDate) => {
-  if (!rawDate) return '—';
-  const parsed = new Date(rawDate);
-  if (Number.isNaN(parsed.getTime())) return rawDate;
-  return parsed.toLocaleDateString('vi-VN');
-};
 
 export const CertificateModal = ({ registration, activity, volunteer, isOpen, onClose }) => {
   const certificateRef = useRef(null);
   const { handleBackdropClick } = useModalClose(isOpen && !!registration && !!volunteer, onClose);
 
-  if (!isOpen || !registration || !volunteer) return null;
+  if (!isOpen || !volunteer || !canPrintCertificate(registration, activity)) return null;
 
-  const hours = registration.hoursConfirmed || activity?.hoursEarned || 4;
-  const issueDate = formatIssueDate(registration.certificateIssuedAt || registration.registeredDate);
-  const certCode = registration.certificateCode || buildFallbackCertCode(registration, activity);
+  const hours = registration.participation.hours_confirmed;
+  const issueDate = formatDateVN(registration.certificateIssuedAt);
+  const certCode = registration.certificateCode;
 
   const handlePrint = () => {
     window.print();
@@ -76,7 +64,7 @@ export const CertificateModal = ({ registration, activity, volunteer, isOpen, on
               HỆ THỐNG KẾT NỐI TÌNH NGUYỆN VIÊN (V-CONNECT)
             </p>
 
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0d530e] font-serif tracking-tight mb-2 uppercase">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0d530e] font-sans tracking-normal mb-2 uppercase">
               GIẤY CHỨNG NHẬN
             </h1>
             <h2 className="text-sm font-semibold text-[#b8840a] tracking-wide uppercase mb-6">

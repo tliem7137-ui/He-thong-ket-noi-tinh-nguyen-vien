@@ -4,17 +4,14 @@ import { useModalClose } from '../hooks/useModalClose';
 import { Bell, Check, CheckCheck, Clock, X, Info, AlertTriangle, AlertCircle } from 'lucide-react';
 
 export const NotificationModal = ({ isOpen, onClose }) => {
-  const { notifications, currentUser, userRole, markNotificationAsRead, markAllNotificationsAsRead } = useApp();
+  const { notifications, currentUser, markNotificationAsRead, markAllNotificationsAsRead } = useApp();
   const { handleBackdropClick } = useModalClose(isOpen, onClose);
 
   if (!isOpen) return null;
 
-  const userNotifications = notifications.filter((n) => {
-    if (userRole === 'admin') return n.userId === 'admin';
-    return n.userId === currentUser?.id;
-  });
-
-  const unreadCount = userNotifications.filter((n) => !n.read).length;
+  const userNotifications = notifications.filter((notification) =>
+    currentUser?.userId != null && notification.userId === currentUser.userId
+  );  const unreadCount = userNotifications.filter((n) => !n.read).length;
 
   const getIcon = (type) => {
     switch (type) {
@@ -48,7 +45,7 @@ export const NotificationModal = ({ isOpen, onClose }) => {
           <div className="flex items-center gap-1">
             {unreadCount > 0 && (
               <button
-                onClick={() => markAllNotificationsAsRead(userRole === 'admin' ? 'admin' : currentUser?.id)}
+                onClick={() => markAllNotificationsAsRead()}
                 className="text-xs text-[#0d530e] hover:bg-[#e8f2ed] font-semibold px-3 py-1.5 rounded-full transition-colors flex items-center gap-1 cursor-pointer"
                 title="Đánh dấu tất cả đã đọc"
               >

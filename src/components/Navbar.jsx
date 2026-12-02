@@ -16,25 +16,80 @@ import {
   Building,
   FolderTree,
   MessageSquare,
-  ChevronDown
+  ChevronDown,
+  Menu,
+  X,
+  ClipboardList
 } from 'lucide-react';
 
+const navigation = {
+  guest: [
+    ['home', 'Trang Chủ'],
+    ['stories', 'Câu chuyện'],
+    ['explore', 'Tìm Kiếm Hoạt Động'],
+    ['organizations', 'Đơn Vị Tổ Chức'],
+    ['about', 'Quy Trình & Giới Thiệu']
+  ],
+  volunteer: [
+    ['dashboard', 'Tổng Quan', Compass],
+    ['explore', 'Tìm Hoạt Động', HeartHandshake],
+    ['registrations', 'Đã Đăng Ký', FileCheck2],
+    ['calendar', 'Lịch Của Tôi', Calendar],
+    ['history', 'Lịch Sử & Giờ Công', Award],
+    ['profile', 'Hồ Sơ Cá Nhân', User, true],
+    ['feedback', 'Gửi Phản Hồi', MessageSquare, true]
+  ],
+  coordinator: [
+    ['coord_dashboard', 'Điểm Danh Ca', CheckCircle],
+    ['coord_adjustments', 'Giờ & Điều Chỉnh', FileCheck2],
+    ['coord_volunteer', 'Hồ Sơ TNV', User],
+    ['explore', 'Tìm Hoạt Động', HeartHandshake]
+  ],
+  organization: [
+    ['org_dashboard', 'Tổng Quan', Building],
+    ['org_activities', 'QL Hoạt Động', FolderTree],
+    ['org_registrations', 'Duyệt TNV', Users],
+    ['org_attendance', 'Điểm Danh & Giờ Công', CheckCircle],
+    ['org_coordinators', 'Điều Phối Viên', Users],
+    ['org_profile', 'Thông Tin Tổ Chức', Building, true]
+  ],
+  admin: [
+    ['admin_dashboard', 'Dashboard'],
+    ['admin_approvals', 'Phê Duyệt'],
+    ['admin_users', 'Người Dùng'],
+    ['admin_activities', 'Hoạt Động'],
+    ['admin_categories', 'Danh Mục & Vị Trí'],
+    ['admin_feedback', 'Đánh Giá & Khiếu Nại'],
+    ['admin_broadcast', 'Thông Báo'],
+    ['admin_settings', 'Cài Đặt'],
+    ['admin_audit_logs', 'Nhật Ký']
+  ]
+};
+
 export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, onOpenCreateActivity }) => {
-  const { userRole, currentUser, logout, notifications } = useApp();
+  const { userRole, currentUser, logout, notifications, syncWithBackend } = useApp();
   const isGuest = userRole === 'guest';
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [mobileMenuRole, setMobileMenuRole] = useState(null);
+  const mobileMenuOpen = mobileMenuRole === userRole;
+  const navigationItems = navigation[userRole] || navigation.guest;
+  const mobileMenuRef = useRef(null);
   const profileDropdownRef = useRef(null);
 
   useEffect(() => {
-    if (!profileDropdownOpen) return;
+    if (!profileDropdownOpen && !mobileMenuOpen) return;
     const handleClickOutside = (e) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target)) setMobileMenuRole(null);
       if (profileDropdownRef.current && !profileDropdownRef.current.contains(e.target)) {
         setProfileDropdownOpen(false);
       }
     };
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setProfileDropdownOpen(false);
+      if (e.key === 'Escape') {
+        setProfileDropdownOpen(false);
+        setMobileMenuRole(null);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
@@ -42,20 +97,26 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
       document.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [profileDropdownOpen]);
+  }, [profileDropdownOpen, mobileMenuOpen]);
+
+  const selectTab = (tab) => {
+    setMobileMenuRole(null);
+    setProfileDropdownOpen(false);
+    setActiveTab(tab);
+  };
 
   const handleLogoClick = () => {
-    if (userRole === 'volunteer') setActiveTab('dashboard');
-    else if (userRole === 'organization') setActiveTab('org_dashboard');
-    else if (userRole === 'admin') setActiveTab('admin_dashboard');
-    else setActiveTab('home');
+    if (userRole === 'volunteer') selectTab('dashboard');
+    else if (userRole === 'organization') selectTab('org_dashboard');
+    else if (userRole === 'admin') selectTab('admin_dashboard');
+    else if (userRole === 'coordinator') selectTab('coord_dashboard');
+    else selectTab('home');
   };
 
   // Unread notifications
-  const userNotifications = notifications.filter((n) => {
-    if (userRole === 'admin') return n.userId === 'admin';
-    return n.userId === currentUser?.id;
-  });
+  const userNotifications = notifications.filter((notification) =>
+    currentUser?.userId != null && notification.userId === currentUser.userId
+  );
   const unreadCount = userNotifications.filter((n) => !n.read).length;
 
   const navLinkClass = (isActive) =>
@@ -76,9 +137,9 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
     <>
       <nav className="bg-white/98 backdrop-blur-md border-b border-[#0d530e]/10 shadow-[0_2px_12px_rgba(13,83,14,0.05)] sticky top-0 z-40 transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className={`flex items-center justify-between gap-x-2 ${isGuest ? 'flex-wrap lg:h-20 lg:flex-nowrap' : 'h-20'}`}>
+          <div className="flex items-center justify-between gap-2 min-h-16 lg:min-h-20 py-2">
             {/* Circular Emblem Logo matching Volunteer Vietnam */}
-            <div className={`flex items-center gap-2.5 cursor-pointer group shrink-0 ${isGuest ? 'max-sm:gap-2' : ''}`} onClick={handleLogoClick}>
+            <button type="button" className="flex items-center gap-2 cursor-pointer group shrink-0 text-left" onClick={handleLogoClick}>
               <div className={`size-10 rounded-full bg-white border-2 border-[#0d530e] flex items-center justify-center text-[#0d530e] shadow-[0_4px_12px_rgba(13,83,14,0.12)] group-hover:bg-[#0d530e] group-hover:text-white transition-colors ${isGuest ? 'max-sm:size-8' : ''}`}>
                 <HeartHandshake className="w-5 h-5" />
               </div>
@@ -92,222 +153,30 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                   Cổng Kết Nối Tình Nguyện
                 </span>
               </div>
-            </div>
+            </button>
 
-            {/* Navigation links based on role */}
-            <div
-              className={isGuest
-                ? 'order-last flex w-full items-center gap-1 overflow-x-auto pb-2 lg:order-0 lg:w-auto lg:overflow-visible lg:pb-0'
-                : `hidden lg:flex items-center ${userRole === 'admin' ? 'gap-0.5' : 'gap-1'}`}
-            >
-              {/* Guest Nav */}
-              {isGuest && (
-                <>
-                  <button
-                    onClick={() => setActiveTab('home')}
-                    className={navLinkClass(activeTab === 'home')}
-                  >
-                    Trang Chủ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('stories')}
-                    className={navLinkClass(activeTab === 'stories')}
-                  >
-                    Câu chuyện
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('explore')}
-                    className={navLinkClass(activeTab === 'explore')}
-                  >
-                    Tìm Kiếm Hoạt Động
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('organizations')}
-                    className={navLinkClass(activeTab === 'organizations')}
-                  >
-                    Đơn Vị Tổ Chức
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('about')}
-                    className={navLinkClass(activeTab === 'about')}
-                  >
-                    Quy Trình & Giới Thiệu
-                  </button>
-                </>
-              )}
-
-              {/* Volunteer Nav */}
-              {userRole === 'volunteer' && (
-                <>
-                  <button
-                    onClick={() => setActiveTab('dashboard')}
-                    className={navLinkClass(activeTab === 'dashboard')}
-                  >
-                    <Compass className="w-4 h-4" />
-                    <span>Tổng Quan</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('explore')}
-                    className={navLinkClass(activeTab === 'explore')}
-                  >
-                    <HeartHandshake className="w-4 h-4" />
-                    <span>Tìm Hoạt Động</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('registrations')}
-                    className={navLinkClass(activeTab === 'registrations')}
-                  >
-                    <FileCheck2 className="w-4 h-4" />
-                    <span>Đã Đăng Ký</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('calendar')}
-                    className={navLinkClass(activeTab === 'calendar')}
-                  >
-                    <Calendar className="w-4 h-4" />
-                    <span>Lịch Của Tôi</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('history')}
-                    className={navLinkClass(activeTab === 'history')}
-                  >
-                    <Award className="w-4 h-4" />
-                    <span>Lịch Sử & Giờ Công</span>
-                  </button>
-                </>
-              )}
-
-              {/* Coordinator Nav */}
-              {userRole === 'coordinator' && (
-                <>
-                  <button
-                    onClick={() => setActiveTab('coord_dashboard')}
-                    className={navLinkClass(activeTab === 'coord_dashboard')}
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>Điểm Danh Ca</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('coord_adjustments')}
-                    className={navLinkClass(activeTab === 'coord_adjustments')}
-                  >
-                    <FileCheck2 className="w-4 h-4" />
-                    <span>Giờ & Điều Chỉnh</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('coord_volunteer')}
-                    className={navLinkClass(activeTab === 'coord_volunteer')}
-                  >
-                    <User className="w-4 h-4" />
-                    <span>Hồ Sơ TNV</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('explore')}
-                    className={navLinkClass(activeTab === 'explore')}
-                  >
-                    <HeartHandshake className="w-4 h-4" />
-                    <span>Tìm Hoạt Động</span>
-                  </button>
-                </>
-              )}
-
-              {/* Organization Nav */}
-              {userRole === 'organization' && (
-                <>
-                  <button
-                    onClick={() => setActiveTab('org_dashboard')}
-                    className={navLinkClass(activeTab === 'org_dashboard')}
-                  >
-                    <Building className="w-4 h-4" />
-                    <span>Tổng Quan</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('org_activities')}
-                    className={navLinkClass(activeTab === 'org_activities')}
-                  >
-                    <FolderTree className="w-4 h-4" />
-                    <span>QL Hoạt Động</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('org_registrations')}
-                    className={navLinkClass(activeTab === 'org_registrations')}
-                  >
-                    <Users className="w-4 h-4" />
-                    <span>Duyệt Tình Nguyện Viên</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('org_attendance')}
-                    className={navLinkClass(activeTab === 'org_attendance')}
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>Điểm Danh & Giờ Công</span>
-                  </button>
-                </>
-              )}
-
-              {/* Admin Nav */}
-              {userRole === 'admin' && (
-                <>
-                  <button
-                    onClick={() => setActiveTab('admin_dashboard')}
-                    className={adminNavLinkClass(activeTab === 'admin_dashboard')}
-                  >
-                    Dashboard
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_approvals')}
-                    className={adminNavLinkClass(activeTab === 'admin_approvals')}
-                  >
-                    Phê Duyệt
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_users')}
-                    className={adminNavLinkClass(activeTab === 'admin_users')}
-                  >
-                    Người Dùng
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_activities')}
-                    className={adminNavLinkClass(activeTab === 'admin_activities')}
-                  >
-                    Hoạt Động
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_categories')}
-                    className={adminNavLinkClass(activeTab === 'admin_categories')}
-                  >
-                    Danh Mục & Vị Trí
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_feedback')}
-                    className={adminNavLinkClass(activeTab === 'admin_feedback')}
-                  >
-                    Đánh Giá & Khiếu Nại
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_broadcast')}
-                    className={adminNavLinkClass(activeTab === 'admin_broadcast')}
-                  >
-                    Thông Báo
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('admin_settings')}
-                    className={adminNavLinkClass(activeTab === 'admin_settings')}
-                  >
-                    Cài Đặt
-                  </button>
-                </>
-              )}
+            <div className="hidden lg:flex flex-wrap items-center justify-center gap-0.5" aria-label="Điều hướng chính">
+              {navigationItems.filter(([, , , mobileOnly]) => !mobileOnly).map(([tab, label, Icon]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => selectTab(tab)}
+                  aria-current={activeTab === tab ? 'page' : undefined}
+                  className={(userRole === 'admin' ? adminNavLinkClass : navLinkClass)(activeTab === tab)}
+                >
+                  {Icon && <Icon className="w-4 h-4" />}
+                  {label}
+                </button>
+              ))}
             </div>
 
             {/* Right section */}
-            <div className={`flex items-center gap-2.5 shrink-0 ${isGuest ? 'h-16 lg:h-auto' : ''}`}>
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
               {/* Organization Quick Create Button */}
               {userRole === 'organization' && (
                 <button
                   onClick={onOpenCreateActivity}
-                  className="hidden sm:flex items-center gap-1.5 vv-btn-primary text-xs font-bold px-3.5 py-2 shadow-sm cursor-pointer whitespace-nowrap"
+                  className="hidden xl:flex items-center gap-1.5 vv-btn-primary text-xs font-bold px-3.5 py-2 shadow-sm cursor-pointer whitespace-nowrap"
                 >
                   <PlusCircle className="w-4 h-4 shrink-0" />
                   <span>Tạo Hoạt Động Mới</span>
@@ -317,7 +186,7 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
               {/* Notification Bell */}
               {userRole !== 'guest' && (
                 <button
-                  onClick={() => setNotifModalOpen(true)}
+                  onClick={() => { setNotifModalOpen(true); syncWithBackend(); }}
                   className="relative p-2.5 text-[#437b62] hover:text-[#0d530e] hover:bg-[#e8f2ed] rounded-full transition-colors cursor-pointer"
                   title="Thông báo"
                 >
@@ -349,7 +218,9 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
               ) : (
                 <div className="relative" ref={profileDropdownRef}>
                   <button
-                    onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
+                    onClick={() => { setMobileMenuRole(null); setProfileDropdownOpen(!profileDropdownOpen); }}
+                    aria-label="Tài khoản"
+                    aria-expanded={profileDropdownOpen}
                     className="flex items-center gap-2 p-1.5 pr-3 rounded-full hover:bg-[#f5f9f7] border border-transparent hover:border-[#0d530e]/15 transition-all cursor-pointer"
                   >
                     <img
@@ -357,7 +228,7 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                       alt="Avatar"
                       className="w-8 h-8 rounded-full object-cover ring-2 ring-[#0d530e]/35"
                     />
-                    <div className="hidden xl:block text-left text-xs leading-tight">
+                    <div className="hidden 2xl:block text-left text-xs leading-tight">
                       <div className="font-semibold text-[#1f2d20] max-w-[96px] truncate">
                         {currentUser?.fullName || currentUser?.name || 'Quản Trị Viên'}
                       </div>
@@ -432,6 +303,18 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                         </>
                       )}
 
+                      {(userRole === 'coordinator' || userRole === 'admin') && (
+                        (userRole === 'coordinator'
+                          ? [['coord_dashboard', 'Điểm Danh Ca', CheckCircle], ['coord_volunteer', 'Hồ Sơ TNV', User]]
+                          : [['admin_dashboard', 'Dashboard Quản Trị', Compass], ['admin_audit_logs', 'Nhật Ký Hệ Thống', ClipboardList]]
+                        ).map(([tab, label, Icon]) => (
+                          <button key={tab} type="button" onClick={() => selectTab(tab)} className="w-full text-left px-4 py-2.5 text-xs text-[#1c1c1c] hover:bg-[#f5f9f7] hover:text-[#0d530e] flex items-center gap-2.5 cursor-pointer">
+                            <Icon className="w-4 h-4 text-[#437b62]" />
+                            {label}
+                          </button>
+                        ))
+                      )}
+
                       <div className="border-t border-[#e8f2ed] my-1"></div>
 
                       <button
@@ -445,6 +328,41 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                   )}
                 </div>
               )}
+              <div className="lg:hidden" ref={mobileMenuRef}>
+                <button
+                  type="button"
+                  aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
+                  aria-expanded={mobileMenuOpen}
+                  aria-controls="mobile-navigation"
+                  onClick={() => {
+                    setProfileDropdownOpen(false);
+                    setMobileMenuRole(mobileMenuOpen ? null : userRole);
+                  }}
+                  className="p-2 rounded-full text-[#0d530e] hover:bg-[#e8f2ed] cursor-pointer"
+                >
+                  {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+                </button>
+                <div id="mobile-navigation" hidden={!mobileMenuOpen} className="absolute inset-x-0 top-full max-h-[70dvh] overflow-y-auto bg-white border-b border-[#0d530e]/15 shadow-lg px-4 py-2" aria-label="Điều hướng di động">
+                  {navigationItems.map(([tab, label, Icon]) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => selectTab(tab)}
+                      aria-current={activeTab === tab ? 'page' : undefined}
+                      className={navLinkClass(activeTab === tab) + ' w-full text-left min-h-10'}
+                    >
+                      {Icon && <Icon className="w-4 h-4" />}
+                      {label}
+                    </button>
+                  ))}
+                  {userRole === 'organization' && (
+                    <button type="button" onClick={() => { setMobileMenuRole(null); onOpenCreateActivity(); }} className={navLinkClass(false) + ' w-full text-left min-h-10'}>
+                      <PlusCircle className="w-4 h-4" />
+                      Tạo Hoạt Động Mới
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>

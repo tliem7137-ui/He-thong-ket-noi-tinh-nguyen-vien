@@ -1,6 +1,8 @@
+import { applicationStatus, applicationStatusLabel, applicationStatusColor, enumLabel, formatDateVN, formatTimeVN, isUpcoming, canPrintCertificate, recruitmentStatus } from '../../data/participation';
 import React, { useState } from 'react';
 import { useApp } from '../../context/useApp';
 import { ActivityCard } from '../../components/ActivityCard';
+import { RegistrationActions } from '../../components/RegistrationActions';
 import { CertificateModal } from '../../components/CertificateModal';
 import {
   Award,
@@ -14,13 +16,16 @@ import {
   Lock
 } from 'lucide-react';
 
-const VolunteerProfileSection = ({ currentUser, onSaveProfile, onChangePassword }) => {
+const VolunteerProfileSection = ({ currentUser, skills, onSaveProfile, onChangePassword }) => {
   const [editFullName, setEditFullName] = useState(currentUser?.fullName || '');
   const [editPhone, setEditPhone] = useState(currentUser?.phone || '');
-  const [editAddress, setEditAddress] = useState(currentUser?.address || '');
+  const [editCity, setEditCity] = useState(currentUser?.city || '');
+  const [editDistrict, setEditDistrict] = useState(currentUser?.district || '');
   const [editBio, setEditBio] = useState(currentUser?.bio || '');
-  const [editSkills, setEditSkills] = useState(currentUser?.skills || []);
+  const [editSkills, setEditSkills] = useState(currentUser?.skillDetails || []);
   const [newSkillInput, setNewSkillInput] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const availableSkills = skills.filter((skill) => skill.isActive && !editSkills.some((item) => item.skill_id === skill.id));
 
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -29,25 +34,28 @@ const VolunteerProfileSection = ({ currentUser, onSaveProfile, onChangePassword 
   const [pwdSaving, setPwdSaving] = useState(false);
 
   const handleAddSkill = () => {
-    if (newSkillInput.trim() && !editSkills.includes(newSkillInput.trim())) {
-      setEditSkills([...editSkills, newSkillInput.trim()]);
-      setNewSkillInput('');
-    }
+    const skill = availableSkills.find((item) => String(item.id) === newSkillInput);
+    if (!skill) return;
+    setEditSkills([...editSkills, { skill_id: skill.id, skill_name: skill.name, proficiency: 3 }]);
+    setNewSkillInput('');
   };
 
-  const handleRemoveSkill = (skill) => {
-    setEditSkills(editSkills.filter((s) => s !== skill));
-  };
-
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    onSaveProfile(currentUser.id, {
-      fullName: editFullName,
-      phone: editPhone,
-      address: editAddress,
-      bio: editBio,
-      skills: editSkills
-    });
+    if (profileSaving) return;
+    setProfileSaving(true);
+    try {
+      await onSaveProfile(currentUser.id, {
+        fullName: editFullName,
+        phone: editPhone,
+        city: editCity,
+        district: editDistrict,
+        bio: editBio,
+        skillIds: editSkills.map((item) => ({ skillId: item.skill_id, proficiency: item.proficiency }))
+      });
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const handleChangePassword = async (e) => {
@@ -108,43 +116,42 @@ const VolunteerProfileSection = ({ currentUser, onSaveProfile, onChangePassword 
               />
             </div>
             <div>
-              <label className="block font-semibold text-[#1f2d20] mb-1.5">Địa chỉ thường trú</label>
+              <label className="block font-semibold text-[#1f2d20] mb-1.5">Tỉnh / Thành phố</label>
               <input
                 type="text"
-                value={editAddress}
-                onChange={(e) => setEditAddress(e.target.value)}
+                value={editCity}
+                onChange={(e) => setEditCity(e.target.value)}
                 className="vv-input w-full p-2.5"
               />
             </div>
           </div>
 
+          <label className="block font-semibold text-[#1f2d20]">
+            Quận / Huyện
+            <input type="text" value={editDistrict} onChange={(e) => setEditDistrict(e.target.value)}
+              className="vv-input mt-1.5 w-full p-2.5" />
+          </label>
+
           <div>
             <label className="block font-semibold text-[#1f2d20] mb-1.5">Kỹ năng chuyên môn &amp; tình nguyện</label>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {editSkills.map((s) => (
-                <span key={s} className="bg-[#e8f2ed] text-[#0d530e] px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border border-[#0d530e]/15">
-                  {s}
-                  <button type="button" onClick={() => handleRemoveSkill(s)} className="text-[#437b62] hover:text-[#0d530e] cursor-pointer">×</button>
+                <span key={s.skill_id} className="bg-[#e8f2ed] text-[#0d530e] px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border border-[#0d530e]/15">
+                  {s.skill_name}
+                  <button type="button" aria-label={'Xóa kỹ năng ' + s.skill_name} onClick={() => setEditSkills(editSkills.filter((item) => item.skill_id !== s.skill_id))} className="text-[#437b62] hover:text-[#0d530e] cursor-pointer">×</button>
                 </span>
               ))}
             </div>
             <div className="flex gap-2">
-              <input
-                type="text"
-                value={newSkillInput}
-                onChange={(e) => setNewSkillInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddSkill();
-                  }
-                }}
-                placeholder="Thêm kỹ năng: Dạy tiếng Anh, Quay phim, Lái xe..."
-                className="vv-input flex-1 px-3 py-2"
-              />
+              <select aria-label="Chọn kỹ năng" value={newSkillInput}
+                onChange={(e) => setNewSkillInput(e.target.value)} className="vv-input flex-1 px-3 py-2">
+                <option value="">Chọn kỹ năng</option>
+                {availableSkills.map((skill) => <option key={skill.id} value={skill.id}>{skill.name}</option>)}
+              </select>
               <button
                 type="button"
                 onClick={handleAddSkill}
+                disabled={!newSkillInput}
                 className="vv-btn-forest px-5 py-2 font-bold cursor-pointer"
               >
                 Thêm
@@ -163,10 +170,10 @@ const VolunteerProfileSection = ({ currentUser, onSaveProfile, onChangePassword 
           </div>
 
           <button
-            type="submit"
-            className="vv-btn-primary px-7 py-2.5 font-bold shadow-sm cursor-pointer"
+            type="submit" disabled={profileSaving}
+            className="vv-btn-primary px-7 py-2.5 font-bold shadow-sm cursor-pointer disabled:opacity-50"
           >
-            Lưu Thay Đổi Hồ Sơ
+            {profileSaving ? 'Đang lưu...' : 'Lưu Thay Đổi Hồ Sơ'}
           </button>
         </form>
       </div>
@@ -250,18 +257,18 @@ export const VolunteerDashboard = ({
     organizations,
     organizationMembers,
     volunteerEvaluations,
-    cancelRegistration,
+    skills,
     confirmVolunteerAttendance,
     updateVolunteerProfile,
     changePassword,
     submitFeedback,
     requestCoordinatorRole,
-    respondCoordinatorMember,
-    supplementRegistration
+    respondCoordinatorMember
   } = useApp();
 
   const [selectedCertReg, setSelectedCertReg] = useState(null);
   const [feedbackTitle, setFeedbackTitle] = useState('');
+  const [feedbackSending, setFeedbackSending] = useState(false);
   const [feedbackContent, setFeedbackContent] = useState('');
   const [feedbackTarget, setFeedbackTarget] = useState('system');
   const [coordOrgId, setCoordOrgId] = useState('');
@@ -275,12 +282,14 @@ export const VolunteerDashboard = ({
 
   // My registrations
   const myRegistrations = registrations.filter(
-    (r) => r.volunteerId === myUserId && r.status !== 'WITHDRAWN' && r.status !== 'cancelled'
+    (r) => r.volunteerId === myUserId && applicationStatus(r.status) !== 'WITHDRAWN'
   );
 
-  const pendingRegs = myRegistrations.filter((r) => r.status === 'PENDING' || r.status === 'NEEDS_INFO' || r.status === 'pending');
+  const pendingRegs = myRegistrations.filter((r) => ['PENDING', 'NEEDS_INFO'].includes(applicationStatus(r.status)));
   const approvedRegs = myRegistrations.filter(
-    (r) => (r.status === 'APPROVED' || r.status === 'approved') && r.hoursConfirmed <= 0 && r.attendanceStatus !== 'present'
+    (r) => applicationStatus(r.status) === 'APPROVED' && r.attendanceStatus !== 'present' && activities.some((activity) =>
+      activity.id === r.activityId && isUpcoming(activity)
+    )
   );
   const completedRegs = myRegistrations.filter(
     (r) => r.hoursConfirmed > 0 || r.attendanceStatus === 'present' || r.participation?.result === 'COMPLETED'
@@ -288,7 +297,7 @@ export const VolunteerDashboard = ({
 
   // Active calendar registrations (exclude rejected, sort by activity startDate)
   const calendarRegs = myRegistrations
-    .filter((r) => ['PENDING', 'NEEDS_INFO', 'APPROVED', 'pending', 'approved'].includes(r.status))
+    .filter((r) => ['PENDING', 'NEEDS_INFO', 'APPROVED'].includes(applicationStatus(r.status)))
     .sort((a, b) => {
       const actA = activities.find((act) => act.id === a.activityId);
       const actB = activities.find((act) => act.id === b.activityId);
@@ -298,38 +307,53 @@ export const VolunteerDashboard = ({
     });
 
   // Volunteer evaluations from organizations
-  const myEvaluations = volunteerEvaluations.filter((e) => e.volunteerId === currentUser?.id);
+  const eligibleCoordinatorOrganizations = organizations.filter((organization) => (
+    organization.status?.toUpperCase() === 'ACTIVE' && !organizationMembers.some((member) => (
+      member.user_id === myUserId && member.organization_id === organization.id &&
+      ['ACTIVE', 'REQUESTED'].includes(member.request_status?.toUpperCase())
+    ))
+  ));
+  const canRequestCoordinator = eligibleCoordinatorOrganizations.some((organization) => String(organization.id) === coordOrgId);
 
-  const handleFeedbackSubmit = (e) => {
+  const myEvaluations = volunteerEvaluations.filter((e) => e.volunteerId === myUserId);
+  const evaluationAverage = myEvaluations.length
+    ? (myEvaluations.reduce((sum, evaluation) => sum + Number(evaluation.rating), 0) / myEvaluations.length).toFixed(1)
+    : null;
+
+  const handleFeedbackSubmit = async (e) => {
     e.preventDefault();
-    if (!feedbackTitle.trim() || !feedbackContent.trim()) return;
-    submitFeedback(feedbackTitle, feedbackContent, feedbackTarget);
-    setFeedbackTitle('');
-    setFeedbackContent('');
+    if (!feedbackTitle.trim() || !feedbackContent.trim() || feedbackSending) return;
+    setFeedbackSending(true);
+    const result = await submitFeedback(feedbackTitle, feedbackContent, feedbackTarget);
+    setFeedbackSending(false);
+    if (result.success) {
+      setFeedbackTitle('');
+      setFeedbackContent('');
+    }
   };
 
   return (
     <div className="space-y-7 pb-16">
       {/* Lời mời làm Điều phối viên từ Tổ chức */}
       {myInvites.length > 0 && (
-        <div className="bg-indigo-50 border border-indigo-200 p-4 rounded-2xl space-y-3 text-xs">
-          <h4 className="font-bold text-sm text-indigo-900">🎉 Bạn có lời mời làm Điều Phối Viên!</h4>
+        <div className="bg-[#f5f9f7] border border-[#0d530e]/25 p-4 rounded-2xl space-y-3 text-xs">
+          <h4 className="font-bold text-sm text-[#0d530e]">Bạn có lời mời làm Điều Phối Viên!</h4>
           {myInvites.map((inv) => (
-            <div key={inv.member_id} className="bg-white p-3 rounded-xl border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div key={inv.member_id} className="bg-white p-3 rounded-xl border border-[#0d530e]/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <p className="font-bold text-slate-900">{inv.organization_name} — <span className="text-indigo-700">{inv.position_name}</span></p>
-                {inv.request_note && <p className="text-slate-600 mt-0.5">{inv.request_note}</p>}
+                <p className="font-bold text-[#1f2d20]">{inv.organization_name} — <span className="text-[#0d530e]">{inv.position_name}</span></p>
+                {inv.request_note && <p className="text-[#5a6b5c] mt-0.5">{inv.request_note}</p>}
               </div>
               <div className="flex gap-2 shrink-0">
                 <button
                   onClick={() => respondCoordinatorMember(inv.member_id, true)}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                  className="vv-btn-forest px-3.5 py-1.5 font-bold cursor-pointer"
                 >
                   Chấp nhận
                 </button>
                 <button
                   onClick={() => respondCoordinatorMember(inv.member_id, false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-full bg-[#f5f9f7] hover:bg-[#e8f2ed] text-[#445447] border border-[#0d530e]/15 font-bold cursor-pointer"
                 >
                   Từ chối
                 </button>
@@ -340,7 +364,7 @@ export const VolunteerDashboard = ({
       )}
 
       {/* Account Pending Banner if user is not approved */}
-      {currentUser?.status === 'pending' && (
+      {currentUser?.status?.toUpperCase() === 'PENDING' && (
         <div className="bg-[#fef8e6] border border-[#eaae1a]/50 p-4 rounded-2xl flex items-start gap-3 text-[#735104] text-xs">
           <Clock className="w-5 h-5 text-[#d49b11] shrink-0 mt-0.5" />
           <div className="flex-1">
@@ -370,11 +394,11 @@ export const VolunteerDashboard = ({
                     {currentUser?.fullName}
                   </h1>
                   <span className={`text-[11px] font-bold px-3 py-0.5 rounded-full ${
-                    currentUser?.status === 'ACTIVE' || currentUser?.status === 'approved'
+                    ['ACTIVE', 'APPROVED'].includes(currentUser?.status?.toUpperCase())
                       ? 'bg-[#e8f2ed] text-[#0d530e] border border-[#0d530e]/20'
                       : 'bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/40'
                   }`}>
-                    {currentUser?.status === 'ACTIVE' || currentUser?.status === 'approved' ? '✓ Đã Xác Thực' : '⏳ Chờ Duyệt'}
+                    {['ACTIVE', 'APPROVED'].includes(currentUser?.status?.toUpperCase()) ? '✓ Đã Xác Thực' : '⏳ Chờ Duyệt'}
                   </span>
                 </div>
                 <p className="text-xs text-[#5a6b5c] mt-1">{currentUser?.email} • {currentUser?.phone}</p>
@@ -434,7 +458,7 @@ export const VolunteerDashboard = ({
                 <Star className="w-5 h-5 text-[#eaae1a] fill-[#eaae1a]" />
               </div>
               <div className="text-3xl font-extrabold text-[#0d530e]">
-                {currentUser?.ratingAvg ? `${currentUser.ratingAvg}/5.0` : '5.0/5.0'}
+                {evaluationAverage ? evaluationAverage + '/5.0' : 'Chưa có'}
               </div>
               <span className="text-[11px] text-[#437b62] mt-1 block">Từ {myEvaluations.length} lượt đánh giá</span>
             </div>
@@ -456,7 +480,7 @@ export const VolunteerDashboard = ({
       </div>
 
       {/* Sub Tabs Navigation */}
-      <div className="vv-card p-1.5 flex overflow-x-auto text-xs font-semibold gap-1">
+      <div className="vv-card p-1.5 flex flex-wrap text-xs font-semibold gap-1">
         <button
           onClick={() => setActiveSubTab('overview')}
           className={`px-4 py-2.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
@@ -585,7 +609,7 @@ export const VolunteerDashboard = ({
                       </div>
                     </div>
                     <p className="text-[#555555] italic">&quot;{ev.feedback}&quot;</p>
-                    <span className="text-[10px] text-[#609f84] block pt-1">{ev.createdAt}</span>
+                    <span className="text-[10px] text-[#609f84] block pt-1">{formatDateVN(ev.createdAt)}</span>
                   </div>
                 ))}
               </div>
@@ -602,13 +626,12 @@ export const VolunteerDashboard = ({
             </div>
             <div className="flex flex-col sm:flex-row gap-3 text-xs">
               <select
-                value={coordOrgId}
+                value={canRequestCoordinator ? coordOrgId : ''}
                 onChange={(e) => setCoordOrgId(e.target.value)}
-                className="vv-input p-2.5 flex-1"
+                className="vv-input min-w-0 p-2.5 flex-1"
               >
                 <option value="">-- Chọn Tổ chức muốn xin làm Điều phối viên --</option>
-                {organizations
-                  .filter((o) => o.status === 'ACTIVE' || o.status === 'active')
+                {eligibleCoordinatorOrganizations
                   .map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -620,11 +643,11 @@ export const VolunteerDashboard = ({
                 value={coordNote}
                 onChange={(e) => setCoordNote(e.target.value)}
                 placeholder="Lời nhắn / Kinh nghiệm điều phối..."
-                className="vv-input p-2.5 flex-1"
+                className="vv-input min-w-0 p-2.5 flex-1"
               />
               <button
                 type="button"
-                disabled={!coordOrgId}
+                disabled={!canRequestCoordinator}
                 onClick={async () => {
                   const res = await requestCoordinatorRole({ organizationId: coordOrgId, note: coordNote });
                   if (res?.success) {
@@ -642,7 +665,7 @@ export const VolunteerDashboard = ({
                 {myCoordRequests.map((m) => (
                   <div key={m.member_id} className="text-xs flex items-center justify-between bg-[#f5f9f7] px-3 py-2 rounded-xl border border-[#0d530e]/10">
                     <span className="font-semibold text-[#1f2d20]">{m.organization_name} ({m.position_name})</span>
-                    <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-white border border-slate-200">{m.request_status}</span>
+                    <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-white border border-slate-200">{enumLabel(m.request_status)}</span>
                   </div>
                 ))}
               </div>
@@ -665,7 +688,7 @@ export const VolunteerDashboard = ({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {activities
-                .filter((a) => a.status === 'OPEN' || (a.approvalStatus === 'approved' && a.status === 'recruiting'))
+                .filter((a) => !a.archived && recruitmentStatus(a) === 'open')
                 .slice(0, 3)
                 .map((act) => (
                   <ActivityCard key={act.id} activity={act} onSelect={onSelectActivity} />
@@ -681,7 +704,7 @@ export const VolunteerDashboard = ({
           <div>
             <h3 className="font-bold text-[#0d530e] text-lg">Danh Sách Hoạt Động Của Bạn</h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
-              Quản lý các trạng thái đăng ký: Chờ duyệt, Đã duyệt, Hoàn thành và Từ chối
+              Theo dõi các đơn đăng ký và phản hồi từ ban tổ chức.
             </p>
           </div>
 
@@ -700,39 +723,31 @@ export const VolunteerDashboard = ({
                   >
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                          reg.status === 'approved' ? 'bg-[#e8f2ed] text-[#0d530e]' :
-                          reg.status === 'pending' ? 'bg-[#fef8e6] text-[#8a6100]' : 'bg-rose-100 text-rose-800'
-                        }`}>
-                          {reg.status === 'approved' ? '✓ Đã Duyệt' :
-                           reg.status === 'pending' ? '⏳ Chờ Xét Duyệt' : 'Bị Từ Chối'}
+                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${applicationStatusColor(reg.status)}`}>
+                          {applicationStatusLabel(reg.status)}
                         </span>
                         {reg.attendanceStatus === 'present' && (
                           <span className="text-[11px] font-bold bg-[#0d530e] text-white px-2.5 py-0.5 rounded-full">
                             ✓ Có Mặt (+{reg.hoursConfirmed}h)
                           </span>
                         )}
-                        <span className="text-[11px] text-[#5a6b5c]">Đăng ký ngày {reg.registeredDate}</span>
+                        <span className="text-[11px] text-[#5a6b5c]">Đăng ký ngày {formatDateVN(reg.registeredDate)}</span>
                       </div>
 
                       <h4 className="font-bold text-sm text-[#1f2d20]">{reg.activityTitle}</h4>
                       <p className="text-xs text-[#555555]">Lời nhắn: &quot;{reg.message}&quot;</p>
-                      {reg.status === 'rejected' && reg.orgRejectReason && (
+                      {applicationStatus(reg.status) === 'NEEDS_INFO' && reg.orgRejectReason && (
+                        <p className="text-[11px] text-orange-900 font-medium">Yêu cầu bổ sung: {reg.orgRejectReason}</p>
+                      )}
+                      <RegistrationActions registration={reg} activity={act} />
+                      {applicationStatus(reg.status) === 'REJECTED' && reg.orgRejectReason && (
                         <p className="text-[11px] text-rose-600 font-medium">Lý do từ chối: {reg.orgRejectReason}</p>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 self-end sm:self-center shrink-0">
-                      {(reg.status === 'pending' || (reg.status === 'approved' && reg.attendanceStatus === 'not_yet')) && (
-                        <button
-                          onClick={() => cancelRegistration(reg.id)}
-                          className="px-3.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-full font-semibold border border-rose-200 transition-colors cursor-pointer"
-                        >
-                          Hủy Đăng Ký
-                        </button>
-                      )}
 
-                      {reg.attendanceStatus === 'present' && (
+                      {canPrintCertificate(reg, act) && (
                         <button
                           onClick={() => setSelectedCertReg(reg)}
                           className="vv-btn-gold px-3.5 py-1.5 text-xs font-bold shadow-xs flex items-center gap-1 cursor-pointer"
@@ -766,7 +781,7 @@ export const VolunteerDashboard = ({
               Lịch Trình Hoạt Động Đã Đăng Ký
             </h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
-              Giúp bạn quản lý thời gian biểu và phòng ngừa xung đột lịch trình (Quy trình 4c)
+              Giúp bạn quản lý thời gian biểu và phòng ngừa xung đột lịch trình
             </p>
           </div>
 
@@ -783,18 +798,16 @@ export const VolunteerDashboard = ({
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-[#0d530e] flex items-center gap-1.5">
                         <Calendar className="w-4 h-4" />
-                        {act ? new Date(act.startDate).toLocaleDateString('vi-VN') : 'Đang cập nhật'}
+                        {act ? formatDateVN(act.startDate) : 'Đang cập nhật'}
                       </span>
-                      <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
-                        reg.status === 'approved' ? 'bg-[#e8f2ed] text-[#0d530e]' : 'bg-[#fef8e6] text-[#8a6100]'
-                      }`}>
-                        {reg.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}
+                      <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${applicationStatusColor(reg.status)}`}>
+                        {applicationStatusLabel(reg.status)}
                       </span>
                     </div>
                     <h4 className="font-bold text-sm text-[#1f2d20]">{reg.activityTitle}</h4>
                     <div className="text-xs text-[#555555] space-y-1">
                       <p>📍 {act?.locationName} - {act?.specificAddress}</p>
-                      <p>⏰ {act ? `${new Date(act.startDate).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - ${new Date(act.endDate).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
+                      <p>⏰ {act ? `${formatTimeVN(act.startDate)} - ${formatTimeVN(act.endDate)}` : ''}</p>
                     </div>
                   </div>
                 );
@@ -843,10 +856,11 @@ export const VolunteerDashboard = ({
                         <span className="text-xs text-[#5a6b5c]">{act?.organizationName}</span>
                       </div>
                       <h4 className="font-bold text-sm text-[#1f2d20]">{reg.activityTitle}</h4>
-                      <span className="text-[11px] text-[#5a6b5c]">Tham gia thành công vào {reg.registeredDate}</span>
+                      <span className="text-[11px] text-[#5a6b5c]">Tham gia thành công vào {formatDateVN(reg.registeredDate)}</span>
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {canPrintCertificate(reg, act) ? (
                       <button
                         onClick={() => setSelectedCertReg(reg)}
                         className="vv-btn-gold px-5 py-2 font-bold text-xs shadow-xs flex items-center gap-1.5 cursor-pointer"
@@ -854,6 +868,9 @@ export const VolunteerDashboard = ({
                         <Award className="w-4 h-4" />
                         <span>Xem &amp; In Giấy Chứng Nhận</span>
                       </button>
+                      ) : (
+                        <span className="text-xs text-[#5a6b5c]">{act?.status?.toUpperCase() === 'COMPLETED' ? 'Chưa đủ điều kiện cấp chứng nhận' : 'Chờ tổng kết chương trình'}</span>
+                      )}
                     </div>
                   </div>
                 );
@@ -868,6 +885,7 @@ export const VolunteerDashboard = ({
         <VolunteerProfileSection
           key={currentUser?.id || 'vol-profile'}
           currentUser={currentUser}
+          skills={skills}
           onSaveProfile={updateVolunteerProfile}
           onChangePassword={changePassword}
         />
@@ -879,7 +897,7 @@ export const VolunteerDashboard = ({
           <div>
             <h3 className="font-bold text-[#0d530e] text-lg flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[#0d530e]" />
-              Gửi Ý Kiến Phản Hồi / Khiếu Nại (Chức năng 14)
+              Gửi Ý Kiến Phản Hồi / Khiếu Nại
             </h3>
             <p className="text-xs text-[#5a6b5c] mt-0.5">
               Góp ý về hệ thống, phản ánh chất lượng tổ chức hoặc báo cáo vấn đề trong quá trình tham gia hoạt động
@@ -925,10 +943,10 @@ export const VolunteerDashboard = ({
             </div>
 
             <button
-              type="submit"
+              type="submit" disabled={feedbackSending}
               className="vv-btn-primary px-7 py-2.5 font-bold shadow-sm cursor-pointer"
             >
-              Gửi Phản Hồi Tới Ban Quản Trị
+              {feedbackSending ? 'Đang gửi…' : 'Gửi Phản Hồi Tới Ban Quản Trị'}
             </button>
           </form>
         </div>

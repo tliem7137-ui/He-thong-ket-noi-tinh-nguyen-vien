@@ -7,19 +7,56 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DEFAULT_CONN_STR =
-  'Driver={ODBC Driver 17 for SQL Server};Server=.\\SQLEXPRESS;Database=VOLUNTEER_CONNECTION_SYSTEM;Trusted_Connection=yes;';
-
+const DATABASE = 'VOLUNTEER_CONNECTION_SYSTEM';
+const LOCAL_INSTANCES = ['.\\SQLEXPRESS', '.'];
 let poolPromise = null;
 
-export const getPool = async () => {
-  if (!poolPromise) {
-    const connStr = process.env.SQL_CONNECTION_STRING || DEFAULT_CONN_STR;
-    poolPromise = sql.connect({ connectionString: connStr }).catch((err) => {
-      poolPromise = null;
-      throw err;
+const connectDatabase = async () => {
+  const configured = process.env.SQL_CONNECTION_STRING?.trim();
+  const candidates = configured
+    ? [{ connectionString: configured, label: 'SQL_CONNECTION_STRING' }]
+    : LOCAL_INSTANCES.map((server) => ({
+        connectionString: `Driver={ODBC Driver 17 for SQL Server};Server=${server};Trusted_Connection=yes;`,
+        label: server === '.' ? '. (MSSQLSERVER)' : server
+      }));
+
+  let lastError;
+  for (const { connectionString, label } of candidates) {
+    // Keep semicolons in braced ODBC attribute values intact.
+    const attributes = connectionString.match(/(?:[^;={]+=(?:\{(?:[^}]|\}\})*\}|[^;]*)|[^;]+)(?:;|$)/g) || [];
+    const databaseAttribute = /^\s*(?:database|initial catalog)\s*=/i;
+    const target = attributes.find((part) => databaseAttribute.test(part));
+    const withoutDatabase = attributes.filter((part) => !databaseAttribute.test(part)).join('');
+    const withDatabase = (database) => `${withoutDatabase.replace(/;?$/, ';')}Database=${database};`;
+    const config = { connectionTimeout: configured ? 15000 : 4000, options: { useUTC: true } };
+    const master = new sql.ConnectionPool({ ...config, connectionString: withDatabase('master') });
+    const application = new sql.ConnectionPool({
+      ...config,
+      connectionString: target ? connectionString : withDatabase(DATABASE)
     });
+    try {
+      await master.connect();
+      await master.request().batch("IF DB_ID(N'VOLUNTEER_CONNECTION_SYSTEM') IS NULL CREATE DATABASE [VOLUNTEER_CONNECTION_SYSTEM]");
+      await application.connect();
+      const { recordset } = await application.request().query("SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS instance");
+      console.log(`SQL Server: đã kết nối ${recordset[0]?.instance || label} qua ${label}.`);
+      return application;
+    } catch (error) {
+      lastError = error;
+      await application.close();
+      console.warn(`SQL Server: kết nối thất bại qua ${label} (${error.code || 'lỗi kết nối'}).`);
+    } finally {
+      await master.close();
+    }
   }
+  throw lastError;
+};
+
+export const getPool = () => {
+  poolPromise ??= connectDatabase().catch((error) => {
+    poolPromise = null;
+    throw error;
+  });
   return poolPromise;
 };
 
@@ -79,6 +116,9 @@ export const seedDatabase = async (forceReset = false) => {
     if (forceReset) {
       // Xóa theo thứ tự ngược khóa ngoại
       const tables = [
+        'volunteer_evaluations',
+        'user_feedback',
+        'system_settings',
         'program_feedback',
         'audit_logs',
         'notifications',
@@ -227,7 +267,7 @@ export const seedDatabase = async (forceReset = false) => {
     });
 
     // 3. Organizations
-    const createOrg = async (code, name, desc, email, phone, status) => {
+    const createOrg = async (code, name, desc, email, phone, status, { address, website, representative }) => {
       const res = await new sql.Request(tx)
         .input('code', sql.VarChar(50), code)
         .input('name', sql.NVarChar(255), name)
@@ -235,10 +275,13 @@ export const seedDatabase = async (forceReset = false) => {
         .input('email', sql.VarChar(254), email)
         .input('phone', sql.VarChar(20), phone)
         .input('status', sql.VarChar(20), status)
+        .input('address', sql.NVarChar(255), address)
+        .input('website', sql.NVarChar(2048), website)
+        .input('representative', sql.NVarChar(100), representative)
         .query(`
-          INSERT INTO dbo.organizations (organization_code, organization_name, description, contact_email, contact_phone, status)
+          INSERT INTO dbo.organizations (organization_code, organization_name, description, contact_email, contact_phone, status, address, website, representative)
           OUTPUT INSERTED.organization_id
-          VALUES (@code, @name, @desc, @email, @phone, @status)
+          VALUES (@code, @name, @desc, @email, @phone, @status, @address, @website, @representative)
         `);
       return res.recordset[0].organization_id;
     };
@@ -249,7 +292,8 @@ export const seedDatabase = async (forceReset = false) => {
       'Chuyên các hoạt động phục hồi rừng, dọn sạch bãi biển và giáo dục lối sống xanh cho thanh niên.',
       'contact@greenlife.vn',
       '0903123456',
-      'ACTIVE'
+      'ACTIVE',
+      { address: 'Quận 1, TP. Hồ Chí Minh', website: 'https://greenlife.example.org', representative: 'Trần Minh Quân' }
     );
     const orgRedCrossId = await createOrg(
       'CTD-334-QD-TW',
@@ -257,7 +301,8 @@ export const seedDatabase = async (forceReset = false) => {
       'Tổ chức các phong trào hiến máu nhân đạo, sơ cứu cộng đồng và cứu trợ bà con vùng lũ lụt.',
       'info@redcrossyouth.org.vn',
       '02438221199',
-      'ACTIVE'
+      'ACTIVE',
+      { address: 'Quận Cầu Giấy, Hà Nội', website: 'https://redcrossyouth.example.org', representative: 'Lê Thị Thu Hương' }
     );
     const orgTriThucId = await createOrg(
       'CLB-556-HSV-DHQG',
@@ -265,7 +310,8 @@ export const seedDatabase = async (forceReset = false) => {
       'Đưa giáo dục, thư viện sách và dạy tin học tới trẻ em vùng sâu vùng xa.',
       'anhsangtrithuc@gmail.com',
       '0912456789',
-      'ACTIVE'
+      'ACTIVE',
+      { address: 'Quận Thanh Xuân, Hà Nội', website: 'https://anhsangtrithuc.example.org', representative: 'Hoàng Văn Bách' }
     );
     const orgDaNangId = await createOrg(
       'DK-8812-UBND-DN',
@@ -273,7 +319,8 @@ export const seedDatabase = async (forceReset = false) => {
       'Chăm sóc và tặng quà cho người già neo đơn, trẻ mồ côi tại miền Trung.',
       'ketnoitraitimdn@gmail.com',
       '0935112233',
-      'PENDING'
+      'PENDING',
+      { address: 'Quận Hải Châu, Đà Nẵng', website: 'https://ketnoitraitimdn.example.org', representative: 'Phạm Thanh Bình' }
     );
 
     // 4. Organization Members
@@ -375,7 +422,7 @@ export const seedDatabase = async (forceReset = false) => {
     await addVolSkill(coordMinhId, 'TEAMWORK', 5, 'Điều phối nhiều ca sự kiện 50+ TNV');
 
     // 8. Programs, Shifts, Requirements & Status History
-    const createProgram = async ({ code, name, desc, orgId, catCode, location, city, startsAt, endsAt, deadline, capacity, minHours, status, createdBy }) => {
+    const createProgram = async ({ code, name, desc, orgId, catCode, location, city, startsAt, endsAt, deadline, capacity, minHours, status, banner, benefits, createdBy }) => {
       const p = await new sql.Request(tx)
         .input('code', sql.VarChar(50), code)
         .input('name', sql.NVarChar(255), name)
@@ -391,10 +438,12 @@ export const seedDatabase = async (forceReset = false) => {
         .input('min_hours', sql.Decimal(7, 2), minHours)
         .input('status', sql.VarChar(20), status)
         .input('created_by', sql.Int, createdBy)
+        .input('banner', sql.NVarChar(2048), banner)
+        .input('benefits', sql.NVarChar(1000), benefits)
         .query(`
-          INSERT INTO dbo.programs (program_code, program_name, description, organization_id, category_id, location, city, starts_at, ends_at, registration_deadline, capacity, min_hours, status, created_by)
+          INSERT INTO dbo.programs (program_code, program_name, description, organization_id, category_id, location, city, starts_at, ends_at, registration_deadline, capacity, min_hours, status, created_by, banner, benefits)
           OUTPUT INSERTED.program_id
-          VALUES (@code, @name, @desc, @org_id, @cat_id, @location, @city, @starts_at, @ends_at, @deadline, @capacity, @min_hours, @status, @created_by)
+          VALUES (@code, @name, @desc, @org_id, @cat_id, @location, @city, @starts_at, @ends_at, @deadline, @capacity, @min_hours, @status, @created_by, @banner, @benefits)
         `);
       const programId = p.recordset[0].program_id;
       await new sql.Request(tx)
@@ -436,84 +485,92 @@ export const seedDatabase = async (forceReset = false) => {
     // Chương trình 1: OPEN (đang tuyển)
     const prog1 = await createProgram({
       code: 'PRG-2026-001',
+      banner: 'https://images.unsplash.com/photo-1618477461853-cf6ed80faba5?w=800&auto=format&fit=crop&q=80',
+      benefits: 'Được cấp găng tay và dụng cụ thu gom, hướng dẫn phân loại rác và xác nhận giờ tình nguyện.',
       name: 'Chiến Dịch Làm Sạch Biển Vũng Tàu - Đại Dương Không Rác Thải',
       desc: 'Thu gom, phân loại rác thải nhựa dọc 5km bờ biển Bãi Sau Vũng Tàu và tuyên truyền du khách bảo vệ môi trường biển.',
       orgId: orgGreenId,
       catCode: 'ENV',
       location: 'Bãi Sau, TP. Vũng Tàu (Tập trung tại Đài Liệt Sĩ)',
       city: 'Bà Rịa - Vũng Tàu',
-      startsAt: '2026-12-20T07:00:00Z',
-      endsAt: '2026-12-20T17:00:00Z',
-      deadline: '2026-12-18T23:59:00Z',
+      startsAt: '2026-12-20T07:00:00+07:00',
+      endsAt: '2026-12-20T17:00:00+07:00',
+      deadline: '2026-12-18T23:59:00+07:00',
       capacity: 50,
       minHours: 4.0,
       status: 'OPEN',
       createdBy: orgGreenIdUser
     });
-    await addShift(prog1, 'Ca Sáng: Thu gom rác bãi biển', '2026-12-20T07:00:00Z', '2026-12-20T11:30:00Z', 'Cổng Đài Liệt Sĩ Bãi Sau', 'Mang giày thể thao, nón rộng vành', orgGreenIdUser);
-    await addShift(prog1, 'Ca Chiều: Phân loại & Truyền thông', '2026-12-20T13:30:00Z', '2026-12-20T17:00:00Z', 'Điểm tập kết số 2', 'Phân loại rác tái chế tại trạm', orgGreenIdUser);
+    await addShift(prog1, 'Ca Sáng: Thu gom rác bãi biển', '2026-12-20T07:00:00+07:00', '2026-12-20T11:30:00+07:00', 'Cổng Đài Liệt Sĩ Bãi Sau', 'Mang giày thể thao, nón rộng vành', orgGreenIdUser);
+    await addShift(prog1, 'Ca Chiều: Phân loại & Truyền thông', '2026-12-20T13:30:00+07:00', '2026-12-20T17:00:00+07:00', 'Điểm tập kết số 2', 'Phân loại rác tái chế tại trạm', orgGreenIdUser);
     await addReq(prog1, 'TEAMWORK', 2, 1, 'Cần phối hợp nhóm thu gom theo khu vực');
     await addReq(prog1, 'FIRST_AID', 2, 0, 'Ưu tiên có kỹ năng sơ cứu cơ bản');
 
     // Chương trình 2: ONGOING (đang diễn ra - Điều phối viên có thể điểm danh ngay!)
     const prog2 = await createProgram({
       code: 'PRG-2026-002',
+      banner: 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?w=800&auto=format&fit=crop&q=80',
+      benefits: 'Được trang bị ủng, găng tay bảo hộ và hướng dẫn kỹ thuật trồng cây ngập mặn tại hiện trường.',
       name: 'Trồng Rừng Ngập Mặn Cần Giờ - Lá Phổi Xanh Thành Phố',
       desc: 'Trồng mới 1.500 cây đước tại khu dự trữ sinh quyển Cần Giờ.',
       orgId: orgGreenId,
       catCode: 'ENV',
       location: 'Xã Long Hòa, Huyện Cần Giờ',
       city: 'TP. Hồ Chí Minh',
-      startsAt: '2026-12-01T06:30:00Z',
-      endsAt: '2026-12-01T16:30:00Z',
-      deadline: '2026-11-29T23:59:00Z',
+      startsAt: '2026-12-01T06:30:00+07:00',
+      endsAt: '2026-12-01T16:30:00+07:00',
+      deadline: '2026-11-29T23:59:00+07:00',
       capacity: 40,
       minHours: 4.0,
       status: 'ONGOING',
       createdBy: orgGreenIdUser
     });
-    const shift2a = await addShift(prog2, 'Ca Sáng: Trồng cây khu A', '2026-12-01T06:30:00Z', '2026-12-01T11:00:00Z', 'Bến đò Cần Giờ', 'Trang bị ủng và găng tay bảo hộ', orgGreenIdUser);
-    await addShift(prog2, 'Ca Chiều: Chăm sóc & Dọn vệ sinh', '2026-12-01T13:00:00Z', '2026-12-01T16:30:00Z', 'Khu B rừng ngập mặn', 'Kiểm tra rào chắn bảo vệ cây con', orgGreenIdUser);
+    const shift2a = await addShift(prog2, 'Ca Sáng: Trồng cây khu A', '2026-12-01T06:30:00+07:00', '2026-12-01T11:00:00+07:00', 'Bến đò Cần Giờ', 'Trang bị ủng và găng tay bảo hộ', orgGreenIdUser);
+    await addShift(prog2, 'Ca Chiều: Chăm sóc & Dọn vệ sinh', '2026-12-01T13:00:00+07:00', '2026-12-01T16:30:00+07:00', 'Khu B rừng ngập mặn', 'Kiểm tra rào chắn bảo vệ cây con', orgGreenIdUser);
     await addReq(prog2, 'TEAMWORK', 3, 1, 'Làm việc theo tổ 5 người');
 
     // Chương trình 3: OPEN (Hội chữ thập đỏ)
     const prog3 = await createProgram({
       code: 'PRG-2026-003',
+      banner: 'https://images.unsplash.com/photo-1615461066841-6116e61058f4?w=800&auto=format&fit=crop&q=80',
+      benefits: 'Được hướng dẫn tiếp đón người hiến máu, hỗ trợ sơ cấp cứu và cấp giấy xác nhận tham gia.',
       name: 'Ngày Hội Hiến Máu Nhân Đạo - Giọt Hồng Trao Đi',
       desc: 'Hỗ trợ điều phối người hiến máu, chăm sóc sau hiến máu và tiếp đón tại Viện Huyết Học.',
       orgId: orgRedCrossId,
       catCode: 'MED',
       location: 'Viện Huyết Học Trung Ương, Cầu Giấy',
       city: 'Hà Nội',
-      startsAt: '2026-12-25T07:30:00Z',
-      endsAt: '2026-12-25T16:30:00Z',
-      deadline: '2026-12-22T23:59:00Z',
+      startsAt: '2026-12-25T07:30:00+07:00',
+      endsAt: '2026-12-25T16:30:00+07:00',
+      deadline: '2026-12-22T23:59:00+07:00',
       capacity: 30,
       minHours: 4.0,
       status: 'OPEN',
       createdBy: orgRedCrossUser
     });
-    await addShift(prog3, 'Ca Sáng: Đón tiếp & Hướng dẫn', '2026-12-25T07:30:00Z', '2026-12-25T11:30:00Z', 'Sảnh tầng 1', 'Mặc áo đồng phục tình nguyện', orgRedCrossUser);
+    await addShift(prog3, 'Ca Sáng: Đón tiếp & Hướng dẫn', '2026-12-25T07:30:00+07:00', '2026-12-25T11:30:00+07:00', 'Sảnh tầng 1', 'Mặc áo đồng phục tình nguyện', orgRedCrossUser);
     await addReq(prog3, 'FIRST_AID', 3, 1, 'Biết xử lý người choáng nhẹ sau hiến máu');
 
     // Chương trình 4: COMPLETED (đã hoàn thành - có đầy đủ giờ xác nhận & participation_records & feedback)
     const prog4 = await createProgram({
       code: 'PRG-2026-004',
+      banner: 'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?w=800&auto=format&fit=crop&q=80',
+      benefits: 'Được hướng dẫn chuẩn bị suất ăn an toàn và xác nhận giờ hỗ trợ tại viện dưỡng lão.',
       name: 'Bữa Cơm Yêu Thương Tại Viện Dưỡng Lão Thị Nghè',
       desc: 'Nấu và phục vụ 200 suất ăn dinh dưỡng, giao lưu văn nghệ cùng các cụ già.',
       orgId: orgGreenId,
       catCode: 'CARE',
       location: '153 Xô Viết Nghệ Tĩnh, Bình Thạnh',
       city: 'TP. Hồ Chí Minh',
-      startsAt: '2026-11-15T08:00:00Z',
-      endsAt: '2026-11-15T14:00:00Z',
-      deadline: '2026-11-13T23:59:00Z',
+      startsAt: '2026-11-15T08:00:00+07:00',
+      endsAt: '2026-11-15T14:00:00+07:00',
+      deadline: '2026-11-13T23:59:00+07:00',
       capacity: 25,
       minHours: 4.0,
       status: 'COMPLETED',
       createdBy: orgGreenIdUser
     });
-    const shift4 = await addShift(prog4, 'Ca Trọn Ngày: Nấu ăn & Giao lưu', '2026-11-15T08:00:00Z', '2026-11-15T14:00:00Z', 'Khu bếp trung tâm', 'Tuân thủ vệ sinh an toàn thực phẩm', orgGreenIdUser);
+    const shift4 = await addShift(prog4, 'Ca Trọn Ngày: Nấu ăn & Giao lưu', '2026-11-15T08:00:00+07:00', '2026-11-15T14:00:00+07:00', 'Khu bếp trung tâm', 'Tuân thủ vệ sinh an toàn thực phẩm', orgGreenIdUser);
 
     // 9. Applications, Reviews, Attendance, HourConfirmations, ParticipationRecords, Feedback
     const createApp = async (code, progId, volId, motivation, status) => {
@@ -553,8 +610,8 @@ export const seedDatabase = async (forceReset = false) => {
     // Điểm danh mẫu ca 2a của An (đã check-in/check-out, giờ đang PENDING chờ Tổ chức xác nhận!)
     const att2An = await new sql.Request(tx)
       .input('app_id', sql.Int, app2An).input('shift_id', sql.Int, shift2a).input('prog_id', sql.Int, prog2)
-      .input('cin', sql.DateTime2, new Date('2026-12-01T06:35:00Z'))
-      .input('cout', sql.DateTime2, new Date('2026-12-01T11:00:00Z'))
+      .input('cin', sql.DateTime2, new Date('2026-12-01T06:35:00+07:00'))
+      .input('cout', sql.DateTime2, new Date('2026-12-01T11:00:00+07:00'))
       .input('rec_by', sql.Int, coordMinhId)
       .query(`
         INSERT INTO dbo.attendance_records (application_id, shift_id, program_id, status, check_in, check_out, recorded_by)
@@ -575,8 +632,8 @@ export const seedDatabase = async (forceReset = false) => {
 
     const att4An = await new sql.Request(tx)
       .input('app_id', sql.Int, app4An).input('shift_id', sql.Int, shift4).input('prog_id', sql.Int, prog4)
-      .input('cin', sql.DateTime2, new Date('2026-11-15T08:00:00Z'))
-      .input('cout', sql.DateTime2, new Date('2026-11-15T14:00:00Z'))
+      .input('cin', sql.DateTime2, new Date('2026-11-15T08:00:00+07:00'))
+      .input('cout', sql.DateTime2, new Date('2026-11-15T14:00:00+07:00'))
       .input('rec_by', sql.Int, coordMinhId)
       .query(`
         INSERT INTO dbo.attendance_records (application_id, shift_id, program_id, status, check_in, check_out, recorded_by)
@@ -658,6 +715,10 @@ export const initDatabase = async () => {
     for (const batch of batches) {
       await pool.request().batch(batch);
     }
+  }
+  const experienceSql = fs.readFileSync(path.join(__dirname, 'sql', 'experience.sql'), 'utf8');
+  for (const batch of experienceSql.split(/^\s*GO\s*$/gim).map((part) => part.trim()).filter(Boolean)) {
+    await pool.request().batch(batch);
   }
   await seedDatabase(false);
 };

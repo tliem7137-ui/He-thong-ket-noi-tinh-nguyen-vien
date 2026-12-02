@@ -3,6 +3,12 @@ import { useApp } from '../context/useApp';
 import { useModalClose } from '../hooks/useModalClose';
 import { X, Plus, Edit3, Award, Users, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 
+const asLocalInput = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+
 const OrgActivityForm = ({ editingActivity, onClose }) => {
   const { categories, locations, createActivity, updateActivity } = useApp();
   const isEditing = !!editingActivity;
@@ -11,9 +17,10 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
   const [categoryId, setCategoryId] = useState(editingActivity?.categoryId || categories[0]?.id || 'cat-1');
   const [locationId, setLocationId] = useState(editingActivity?.locationId || locations[0]?.id || 'loc-1');
   const [specificAddress, setSpecificAddress] = useState(editingActivity?.specificAddress || '');
-  const [startDate, setStartDate] = useState(editingActivity?.startDate || '2026-12-10T08:00');
-  const [endDate, setEndDate] = useState(editingActivity?.endDate || '2026-12-10T16:00');
-  const [hoursEarned, setHoursEarned] = useState(editingActivity?.hoursEarned ?? 6);
+  const [startDate, setStartDate] = useState(asLocalInput(editingActivity?.startDate));
+  const [endDate, setEndDate] = useState(asLocalInput(editingActivity?.endDate));
+  const [deadline, setDeadline] = useState(asLocalInput(editingActivity?.registrationDeadline));
+  const [minHours, setMinHours] = useState(editingActivity?.minHours ?? 2);
   const [volunteersNeeded, setVolunteersNeeded] = useState(editingActivity?.volunteersNeeded ?? 25);
   const [description, setDescription] = useState(editingActivity?.description || '');
   const [requirements, setRequirements] = useState(
@@ -28,7 +35,9 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const minVolunteers = isEditing ? Math.max(1, editingActivity.volunteersRegistered || 0) : 1;
+  const minVolunteers = isEditing ? Math.max(1, editingActivity.volunteersApproved || 0) : 1;
+  const category = categories.find((item) => String(item.id) === String(categoryId)) || categories[0];
+  const location = locations.find((item) => String(item.id) === String(locationId)) || locations[0];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -36,7 +45,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
 
     const start = new Date(startDate);
     const end = new Date(endDate);
-    if (end <= start) {
+    if (!(end > start)) {
       setErrorMsg('Thời gian kết thúc phải diễn ra sau thời gian bắt đầu!');
       return;
     }
@@ -45,14 +54,26 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
       return;
     }
 
+    const registrationDeadline = deadline ? new Date(deadline) : new Date(start.getTime() - 86400000);
+    if (!(registrationDeadline < start) || !location || !category) {
+      setErrorMsg('Chọn lĩnh vực, địa điểm và đặt hạn đăng ký trước giờ bắt đầu.');
+      return;
+    }
+
+    if ((!isEditing || editingActivity.status === 'DRAFT') && registrationDeadline <= new Date()) {
+      setErrorMsg('Hạn đăng ký của chương trình gửi duyệt phải ở trong tương lai.');
+      return;
+    }
+
     const payload = {
       title,
-      categoryId,
-      locationId,
+      categoryId: category.id,
+      locationName: location.name,
       specificAddress,
-      startDate,
-      endDate,
-      hoursEarned: Number(hoursEarned),
+      startDate: start.toISOString(),
+      endDate: end.toISOString(),
+      registrationDeadline: registrationDeadline.toISOString(),
+      minHours: Number(minHours),
       volunteersNeeded: Number(volunteersNeeded),
       description,
       requirements,
@@ -60,6 +81,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
       banner
     };
 
+    if (submitting) return;
     setSubmitting(true);
     const res = isEditing
       ? await updateActivity(editingActivity.id, payload)
@@ -142,7 +164,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
           <div>
             <label className="block font-semibold text-[#1f2d20] mb-1">Lĩnh vực hoạt động *</label>
             <select
-              value={categoryId}
+              value={category?.id ?? ''}
               onChange={(e) => setCategoryId(e.target.value)}
               className="vv-input w-full p-2.5"
             >
@@ -155,7 +177,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
           <div>
             <label className="block font-semibold text-[#1f2d20] mb-1">Tỉnh / Thành phố *</label>
             <select
-              value={locationId}
+              value={location?.id ?? ''}
               onChange={(e) => setLocationId(e.target.value)}
               className="vv-input w-full p-2.5"
             >
@@ -202,6 +224,13 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
           </div>
         </div>
 
+        <div>
+          <label className="block font-semibold text-[#1f2d20] mb-1" htmlFor="program-deadline">Hạn đăng ký</label>
+          <input id="program-deadline" type="datetime-local" value={deadline}
+            onChange={(e) => setDeadline(e.target.value)} className="vv-input w-full p-2.5" />
+          <p className="mt-1 text-[#5a6b5c]">Mặc định 24 giờ trước khi bắt đầu.</p>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block font-semibold text-[#1f2d20] mb-1">Số lượng TNV cần tuyển *</label>
@@ -219,7 +248,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
           </div>
 
           <div>
-            <label className="block font-semibold text-[#1f2d20] mb-1">Số giờ công tình nguyện cấp *</label>
+            <label className="block font-semibold text-[#1f2d20] mb-1">Số giờ tối thiểu để hoàn thành *</label>
             <div className="relative">
               <Award className="w-4 h-4 text-[#d49b11] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -227,8 +256,9 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
                 min="1"
                 max="100"
                 required
-                value={hoursEarned}
-                onChange={(e) => setHoursEarned(e.target.value)}
+                step="0.25"
+                value={minHours}
+                onChange={(e) => setMinHours(e.target.value)}
                 className="vv-input w-full pl-9 pr-3 py-2.5"
               />
             </div>

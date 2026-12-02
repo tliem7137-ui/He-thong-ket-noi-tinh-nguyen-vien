@@ -81,7 +81,7 @@ export const AdminLoginModal = ({ isOpen, onClose }) => {
 
   return (
     <div onClick={handleBackdropClick} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#07120c]/75 backdrop-blur-xs">
-      <div className="vv-footer-bg text-white rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.45)] border border-[#eaae1a]/30 max-w-md w-full overflow-hidden animate-scale-up">
+      <div role="dialog" aria-modal="true" aria-labelledby="admin-login-title" className="vv-footer-bg text-white rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.45)] border border-[#eaae1a]/30 max-w-md w-full overflow-hidden animate-scale-up">
         <div className="h-[3px] w-full vv-footer-accent" />
 
         {/* Header */}
@@ -91,11 +91,12 @@ export const AdminLoginModal = ({ isOpen, onClose }) => {
               <Shield className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-white text-base">Cổng Quản Trị Hệ Thống</h3>
+              <h3 id="admin-login-title" className="font-bold text-white text-base">Cổng Quản Trị Hệ Thống</h3>
               <p className="text-[11px] text-[#b9cdc0]">V-Connect Administration Gateway</p>
             </div>
           </div>
           <button
+            aria-label="Đóng"
             onClick={handleClose}
             className="p-1.5 text-[#b9cdc0] hover:text-white rounded-full hover:bg-white/10 cursor-pointer"
           >
@@ -160,9 +161,11 @@ export const AdminLoginModal = ({ isOpen, onClose }) => {
                   className="w-full text-xs pl-10 pr-3.5 py-3 rounded-xl border border-[#eaae1a]/50 focus:outline-none focus:ring-2 focus:ring-[#eaae1a]/35 bg-white/8 text-[#fef8e6] placeholder:text-[#8fa99a] font-mono tracking-wider"
                 />
               </div>
-              <p className="text-[10px] text-[#b9cdc0] mt-1.5">
-                📌 Demo: Mã dự phòng là <span className="font-mono text-[#f6c453] font-bold">VCADM-2026-RECOVERY</span>
-              </p>
+              {import.meta.env.DEV && (
+                <p className="text-[10px] text-[#b9cdc0] mt-1.5">
+                  📌 Demo: Mã dự phòng là <span className="font-mono text-[#f6c453] font-bold">VCADM-2026-RECOVERY</span>
+                </p>
+              )}
             </div>
           )}
 
