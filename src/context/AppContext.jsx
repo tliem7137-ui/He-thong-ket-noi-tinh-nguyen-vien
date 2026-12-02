@@ -82,6 +82,13 @@ export const AppProvider = ({ children }) => {
   const [notifications, setNotifications] = useState(initialNotifications);
   const [feedbacks, setFeedbacks] = useState(initialFeedbacks);
   const [settings, setSettings] = useState(initialSystemSettings);
+  const [skills, setSkills] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [organizationMembers, setOrganizationMembers] = useState([]);
+  const [hourConfirmations, setHourConfirmations] = useState([]);
+  const [attendanceAdjustments, setAttendanceAdjustments] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
 
   const [backendOnline, setBackendOnline] = useState(false);
 
@@ -93,11 +100,13 @@ export const AppProvider = ({ children }) => {
   // Derive synced currentUser without cascading setState-in-effect
   const currentUser = useMemo(() => {
     if (!sessionUser) return null;
-    if (userRole === 'volunteer') {
-      return volunteers.find((v) => v.id === sessionUser.id) || sessionUser;
+    if (userRole === 'volunteer' || userRole === 'coordinator') {
+      const matched = volunteers.find((v) => v.userId === sessionUser.userId || v.id === sessionUser.id);
+      return matched ? { ...sessionUser, ...matched } : sessionUser;
     }
     if (userRole === 'organization') {
-      return organizations.find((o) => o.id === sessionUser.id) || sessionUser;
+      const matched = organizations.find((o) => o.id === sessionUser.id);
+      return matched ? { ...sessionUser, ...matched } : sessionUser;
     }
     return sessionUser;
   }, [sessionUser, userRole, volunteers, organizations]);
@@ -150,6 +159,13 @@ export const AppProvider = ({ children }) => {
     if (d.notifications) setNotifications(d.notifications);
     if (d.feedbacks) setFeedbacks(d.feedbacks);
     if (d.settings) setSettings(d.settings);
+    if (d.skills) setSkills(d.skills);
+    if (d.roles) setRoles(d.roles);
+    if (d.users) setUsers(d.users);
+    if (d.organizationMembers) setOrganizationMembers(d.organizationMembers);
+    if (d.hourConfirmations) setHourConfirmations(d.hourConfirmations);
+    if (d.attendanceAdjustments) setAttendanceAdjustments(d.attendanceAdjustments);
+    if (d.auditLogs) setAuditLogs(d.auditLogs);
   }, []);
 
   const syncWithBackend = useCallback(async () => {
@@ -959,6 +975,76 @@ export const AppProvider = ({ children }) => {
     }
   };
 
+  // ==========================================
+  // CHƯƠNG III: ĐIỀU PHỐI VIÊN, CA, GIỜ CÔNG & QUẢN TRỊ MỞ RỘNG
+  // ==========================================
+  const postAction = async (endpoint, body = {}, successMsg = '') => {
+    try {
+      const res = await apiFetch(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showToast(data.error || 'Thao tác không thành công!', 'error');
+        return { success: false, error: data.error };
+      }
+      if (successMsg) showToast(successMsg, 'success');
+      await syncWithBackend();
+      return { success: true, data };
+    } catch {
+      showToast('Không thể kết nối máy chủ SQL Server.', 'error');
+      return { success: false };
+    }
+  };
+
+  const inviteCoordinator = (payload) =>
+    postAction('/organization-members/invite', payload, 'Đã gửi lời mời làm Điều phối viên!');
+
+  const requestCoordinatorRole = (payload) =>
+    postAction('/organization-members/request', payload, 'Đã gửi đơn xin làm Điều phối viên tới tổ chức!');
+
+  const respondCoordinatorMember = (memberId, accept) =>
+    postAction(
+      `/organization-members/${memberId}/respond`,
+      { accept },
+      accept ? 'Đã chấp nhận vai trò Điều phối viên!' : 'Đã từ chối yêu cầu.'
+    );
+
+  const publishActivity = (id) => postAction(`/activities/${id}/publish`, {}, 'Đã công bố chương trình (OPEN)!');
+  const startActivity = (id) => postAction(`/activities/${id}/start`, {}, 'Chương trình đã chuyển sang Đang diễn ra (ONGOING)!');
+
+  const markShiftAttendance = (payload) =>
+    postAction('/attendance/mark', payload, 'Đã ghi nhận điểm danh theo ca!');
+
+  const requestAttendanceAdjustment = (payload) =>
+    postAction('/attendance-adjustments', payload, 'Đã gửi đề xuất điều chỉnh điểm danh tới Tổ chức!');
+
+  const decideAttendanceAdjustment = (adjId, decision, decisionReason) =>
+    postAction(`/attendance-adjustments/${adjId}/decide`, { decision, decisionReason }, 'Đã xử lý đề xuất điều chỉnh điểm danh!');
+
+  const decideHourConfirmation = (confId, decision, confirmedMinutes, reason) =>
+    postAction(
+      `/hour-confirmations/${confId}/decide`,
+      { decision, confirmedMinutes, reason },
+      decision === 'CONFIRMED' ? 'Đã xác nhận giờ tình nguyện!' : 'Đã từ chối đề xuất giờ!'
+    );
+
+  const requestRegistrationInfo = (regId, reason) =>
+    postAction(`/registrations/${regId}/request-info`, { reason }, 'Đã gửi yêu cầu bổ sung thông tin cho TNV!');
+
+  const supplementRegistration = (regId, motivation) =>
+    postAction(`/registrations/${regId}/supplement`, { motivation }, 'Đã gửi lại thông tin bổ sung (PENDING)!');
+
+  const updateUserStatus = (userId, status) =>
+    postAction(`/users/${userId}/status`, { status }, `Đã cập nhật trạng thái tài khoản: ${status}`);
+
+  const updateUserRole = (userId, roleCode) =>
+    postAction(`/users/${userId}/role`, { roleCode }, `Đã gán vai trò mới: ${roleCode}`);
+
+  const addSkill = (name, description) =>
+    postAction('/skills', { name, description }, `Đã thêm kỹ năng "${name}"!`);
+
   return (
     <AppContext.Provider
       value={{
@@ -973,6 +1059,13 @@ export const AppProvider = ({ children }) => {
         notifications,
         feedbacks,
         settings,
+        skills,
+        roles,
+        users,
+        organizationMembers,
+        hourConfirmations,
+        attendanceAdjustments,
+        auditLogs,
         userRole,
         currentUser,
         toasts,
@@ -996,15 +1089,30 @@ export const AppProvider = ({ children }) => {
         updateActivity,
         cancelActivity,
         toggleActivityRecruiting,
+        publishActivity,
+        startActivity,
 
         registerForActivity,
         cancelRegistration,
         approveRegistration,
         rejectRegistration,
+        requestRegistrationInfo,
+        supplementRegistration,
         confirmVolunteerAttendance,
 
         markAttendance,
+        markShiftAttendance,
+        requestAttendanceAdjustment,
+        decideAttendanceAdjustment,
+        decideHourConfirmation,
         completeActivity,
+
+        inviteCoordinator,
+        requestCoordinatorRole,
+        respondCoordinatorMember,
+        updateUserStatus,
+        updateUserRole,
+        addSkill,
 
         submitActivityReview,
         submitVolunteerEvaluation,

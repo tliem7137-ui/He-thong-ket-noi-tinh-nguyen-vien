@@ -178,6 +178,40 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                 </>
               )}
 
+              {/* Coordinator Nav */}
+              {userRole === 'coordinator' && (
+                <>
+                  <button
+                    onClick={() => setActiveTab('coord_dashboard')}
+                    className={navLinkClass(activeTab === 'coord_dashboard')}
+                  >
+                    <CheckCircle className="w-4 h-4" />
+                    <span>Điểm Danh Ca</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('coord_adjustments')}
+                    className={navLinkClass(activeTab === 'coord_adjustments')}
+                  >
+                    <FileCheck2 className="w-4 h-4" />
+                    <span>Giờ & Điều Chỉnh</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('coord_volunteer')}
+                    className={navLinkClass(activeTab === 'coord_volunteer')}
+                  >
+                    <User className="w-4 h-4" />
+                    <span>Hồ Sơ TNV</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('explore')}
+                    className={navLinkClass(activeTab === 'explore')}
+                  >
+                    <HeartHandshake className="w-4 h-4" />
+                    <span>Tìm Hoạt Động</span>
+                  </button>
+                </>
+              )}
+
               {/* Organization Nav */}
               {userRole === 'organization' && (
                 <>
@@ -328,7 +362,13 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                         {currentUser?.fullName || currentUser?.name || 'Quản Trị Viên'}
                       </div>
                       <div className="text-[10px] text-[#5a6b5c] capitalize">
-                        {userRole === 'volunteer' ? 'Tình nguyện viên' : userRole === 'organization' ? 'Đơn vị Tổ chức' : 'Quản trị viên'}
+                        {userRole === 'volunteer'
+                          ? 'Tình nguyện viên'
+                          : userRole === 'coordinator'
+                          ? 'Điều phối viên'
+                          : userRole === 'organization'
+                          ? 'Đơn vị Tổ chức'
+                          : 'Quản trị viên'}
                       </div>
                     </div>
                     <ChevronDown className="w-3.5 h-3.5 text-[#5a6b5c]" />

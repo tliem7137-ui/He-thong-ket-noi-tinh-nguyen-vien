@@ -38,8 +38,14 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
     }
   }, [tabSelection]);
 
-  // Filter approved public activities
-  const publicActivities = activities.filter((a) => a.approvalStatus === 'approved' && a.status !== 'cancelled');
+  // Filter public programs (exclude DRAFT & CANCELLED)
+  const publicActivities = activities.filter(
+    (a) =>
+      a.status !== 'DRAFT' &&
+      a.status !== 'CANCELLED' &&
+      a.status !== 'cancelled' &&
+      (!a.approvalStatus || a.approvalStatus === 'approved')
+  );
 
   const filteredActivities = publicActivities.filter((act) => {
     const matchesSearch =
@@ -47,13 +53,17 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
       act.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
       act.organizationName.toLowerCase().includes(searchTerm.toLowerCase());
 
-    const matchesCategory = selectedCategory === 'all' || act.categoryId === selectedCategory;
-    const matchesLocation = selectedLocation === 'all' || act.locationId === selectedLocation;
+    const matchesCategory = selectedCategory === 'all' || String(act.categoryId) === String(selectedCategory);
+    const selLocName = locations.find((l) => String(l.id) === String(selectedLocation))?.name;
+    const matchesLocation =
+      selectedLocation === 'all' ||
+      String(act.locationId) === String(selectedLocation) ||
+      (selLocName && act.locationName === selLocName);
     const matchesStatus =
       selectedStatus === 'all' ||
-      (selectedStatus === 'recruiting' && act.status === 'recruiting') ||
-      (selectedStatus === 'full' && act.status === 'full') ||
-      (selectedStatus === 'completed' && act.status === 'completed');
+      (selectedStatus === 'recruiting' && (act.status === 'OPEN' || act.status === 'recruiting')) ||
+      (selectedStatus === 'full' && (act.status === 'CLOSED' || act.status === 'ONGOING' || act.status === 'full')) ||
+      (selectedStatus === 'completed' && (act.status === 'COMPLETED' || act.status === 'completed'));
 
     return matchesSearch && matchesCategory && matchesLocation && matchesStatus;
   });
@@ -313,7 +323,7 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {organizations
-                  .filter((o) => o.status === 'active')
+                  .filter((o) => o.status === 'ACTIVE' || o.status === 'active')
                   .map((org) => (
                     <div
                       key={org.id}
@@ -322,7 +332,7 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
                       <div>
                         <div className="flex items-center gap-3.5 mb-3.5">
                           <img
-                            src={org.logo}
+                            src={org.logo || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?w=150&auto=format&fit=crop&q=80'}
                             alt={org.name}
                             className="w-12 h-12 rounded-full object-cover ring-2 ring-[#eaae1a]/70 shrink-0"
                           />
@@ -330,7 +340,7 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
                             <h4 className="font-bold text-sm text-white line-clamp-1">{org.name}</h4>
                             <span className="text-[11px] text-[#f6c453] font-medium flex items-center gap-1 mt-0.5">
                               <ShieldCheck className="w-3.5 h-3.5 text-[#eaae1a] shrink-0" />
-                              <span className="truncate">Đã xác minh ({org.licenseNumber})</span>
+                              <span className="truncate">Đã xác minh ({org.licenseNumber || org.code || 'V-Connect'})</span>
                             </span>
                           </div>
                         </div>
@@ -340,8 +350,8 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
                       </div>
 
                       <div className="pt-3 border-t border-white/15 text-[11px] text-[#b9cdc0] flex items-center justify-between gap-2">
-                        <span className="truncate">{org.address.split(',')[org.address.split(',').length - 1]}</span>
-                        <span className="text-[#f6c453] font-semibold shrink-0">{org.type}</span>
+                        <span className="truncate">{(org.address || 'Toàn quốc').split(',').slice(-1)[0].trim()}</span>
+                        <span className="text-[#f6c453] font-semibold shrink-0">{org.type || 'Đơn vị Tổ chức'}</span>
                       </div>
                     </div>
                   ))}

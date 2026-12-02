@@ -15,10 +15,12 @@ import { HomeGuest } from './views/guest/HomeGuest';
 import { VolunteerDashboard } from './views/volunteer/VolunteerDashboard';
 import { OrgDashboard } from './views/organization/OrgDashboard';
 import { AdminDashboard } from './views/admin/AdminDashboard';
+import { CoordinatorDashboard } from './views/coordinator/CoordinatorDashboard';
 
 const getDefaultTabForRole = (role) => {
   if (role === 'admin') return 'admin_dashboard';
   if (role === 'organization') return 'org_dashboard';
+  if (role === 'coordinator') return 'coord_dashboard';
   if (role === 'volunteer') return 'dashboard';
   return 'home';
 };
@@ -292,6 +294,16 @@ const MainApp = () => {
             setActiveSubTab={handleSubTabChange}
             onOpenCreateActivity={openCreateActivityModal}
             onEditActivity={openEditActivityModal}
+            onSelectActivity={handleSelectActivity}
+          />
+        ) : userRole === 'coordinator' ? (
+          <CoordinatorDashboard
+            activeSubTab={activeTab === 'coord_adjustments' ? 'adjustments' : activeTab === 'coord_volunteer' ? 'volunteer_mode' : 'overview'}
+            setActiveSubTab={(sub) => {
+              if (sub === 'adjustments') setActiveTab('coord_adjustments');
+              else if (sub === 'volunteer_mode') setActiveTab('coord_volunteer');
+              else setActiveTab('coord_dashboard');
+            }}
             onSelectActivity={handleSelectActivity}
           />
         ) : userRole === 'admin' ? (

@@ -46,10 +46,14 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
 
   if (!isOpen || !activity) return null;
 
-  const isVolunteer = userRole === 'volunteer';
+  const isVolunteer = userRole === 'volunteer' || userRole === 'coordinator';
   const myReg = isVolunteer
     ? registrations.find(
-        (r) => r.activityId === activity.id && r.volunteerId === currentUser?.id && r.status !== 'cancelled'
+        (r) =>
+          r.activityId === activity.id &&
+          (r.volunteerId === currentUser?.userId || r.volunteerId === currentUser?.id) &&
+          r.status !== 'WITHDRAWN' &&
+          r.status !== 'cancelled'
       )
     : null;
 
@@ -62,18 +66,24 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
 
   const getActivityStatusLabel = (status) => {
     switch (status) {
+      case 'OPEN':
       case 'recruiting':
         return { text: 'Đang mở đăng ký', cls: 'bg-[#e8f2ed] text-[#0d530e] border-[#0d530e]/25' };
+      case 'ONGOING':
+        return { text: 'Đang diễn ra', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+      case 'COMPLETED':
       case 'completed':
         return { text: 'Đã kết thúc', cls: 'bg-[#f5f9f7] text-[#5a6b5c] border-[#d2d2d7]' };
+      case 'CANCELLED':
       case 'cancelled':
         return { text: 'Đã bị hủy', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
+      case 'DRAFT':
       case 'pending_approval':
-        return { text: 'Chờ Admin duyệt', cls: 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45' };
+        return { text: 'Bản nháp', cls: 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45' };
       case 'rejected':
         return { text: 'Bị từ chối', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
       default:
-        return { text: 'Đã đủ số lượng', cls: 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45' };
+        return { text: 'Đã đóng đăng ký', cls: 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45' };
     }
   };
   const statusInfo = getActivityStatusLabel(activity.status);
@@ -343,7 +353,7 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
                     </span>
                     <button
                       onClick={handleRegister}
-                      disabled={submitting || activity.status !== 'recruiting'}
+                      disabled={submitting || (activity.status !== 'OPEN' && activity.status !== 'recruiting')}
                       className="vv-btn-primary px-6 py-2.5 text-xs font-bold disabled:opacity-50 shadow-sm flex items-center gap-1.5 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />

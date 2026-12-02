@@ -111,6 +111,7 @@ export const AdminDashboard = ({
     feedbacks,
     reviews,
     settings,
+    auditLogs,
     approveUser,
     rejectUser,
     toggleUserLock,
@@ -130,9 +131,9 @@ export const AdminDashboard = ({
   } = useApp();
 
   // Pending lists
-  const pendingVolunteers = volunteers.filter((v) => v.status === 'pending');
-  const pendingOrganizations = organizations.filter((o) => o.status === 'pending');
-  const pendingActivities = activities.filter((a) => a.approvalStatus === 'pending');
+  const pendingVolunteers = volunteers.filter((v) => v.status === 'pending' || v.status === 'PENDING');
+  const pendingOrganizations = organizations.filter((o) => o.status === 'pending' || o.status === 'PENDING');
+  const pendingActivities = activities.filter((a) => a.approvalStatus === 'pending' || a.status === 'DRAFT');
 
   // Broadcast modal state
   const [broadcastTarget, setBroadcastTarget] = useState('all');
@@ -448,6 +449,9 @@ export const AdminDashboard = ({
         <button onClick={() => setActiveSubTab('broadcast')} className={tabClass(activeSubTab === 'broadcast')}>
           Thông Báo Toàn Máy Chủ
         </button>
+        <button onClick={() => setActiveSubTab('audit_logs')} className={tabClass(activeSubTab === 'audit_logs')}>
+          Nhật Ký Hệ Thống ({auditLogs.length})
+        </button>
         <button onClick={() => setActiveSubTab('settings')} className={tabClass(activeSubTab === 'settings')}>
           Cấu Hình Hệ Thống
         </button>
@@ -495,7 +499,7 @@ export const AdminDashboard = ({
               <div className="p-3.5 rounded-2xl bg-[#f7f9f7] border border-[#e8f2ed] flex items-center justify-between">
                 <span className="text-[#5a6b5c]">Tổ chức đã xác minh pháp lý:</span>
                 <span className="font-bold text-[#0d530e]">
-                  {organizations.filter((o) => o.status === 'active').length}/{organizations.length} đơn vị
+                  {organizations.filter((o) => o.status === 'ACTIVE' || o.status === 'active').length}/{organizations.length} đơn vị
                 </span>
               </div>
               <div className="p-3.5 rounded-2xl bg-[#f7f9f7] border border-[#e8f2ed] flex items-center justify-between">
@@ -1287,6 +1291,54 @@ export const AdminDashboard = ({
                 <span>Khôi Phục Dữ Liệu Mẫu</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: AUDIT LOGS (QT08) */}
+      {activeSubTab === 'audit_logs' && (
+        <div className="vv-card p-6 sm:p-8 space-y-4">
+          <div>
+            <h3 className="font-bold text-[#0d530e] text-lg">Nhật Ký Hoạt Động Hệ Thống (audit_logs - QT08)</h3>
+            <p className="text-xs text-[#5a6b5c] mt-0.5">
+              Lưu vết bất biến các thao tác nghiệp vụ và bảo mật trực tiếp từ SQL Server
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#e8f2ed] text-[#5a6b5c]">
+                  <th className="py-2.5 px-3">Thời gian</th>
+                  <th className="py-2.5 px-3">Người thực hiện</th>
+                  <th className="py-2.5 px-3">Hành động</th>
+                  <th className="py-2.5 px-3">Đối tượng</th>
+                  <th className="py-2.5 px-3">Kết quả</th>
+                  <th className="py-2.5 px-3">Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e8f2ed]">
+                {auditLogs.map((log) => (
+                  <tr key={log.audit_id} className="hover:bg-[#f5f9f7]">
+                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-500">
+                      {new Date(log.event_time).toLocaleString('vi-VN')}
+                    </td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-800">
+                      {log.actor_name || log.actor_email || 'Hệ thống'}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-[#0d530e]">{log.action}</td>
+                    <td className="py-2.5 px-3">{log.resource_type} #{log.resource_id}</td>
+                    <td className="py-2.5 px-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        log.result === 'SUCCESS' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+                      }`}>
+                        {log.result}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600">{log.reason || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

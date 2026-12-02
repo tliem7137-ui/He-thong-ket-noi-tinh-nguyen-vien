@@ -247,31 +247,48 @@ export const VolunteerDashboard = ({
     currentUser,
     activities,
     registrations,
+    organizations,
+    organizationMembers,
     volunteerEvaluations,
     cancelRegistration,
     confirmVolunteerAttendance,
     updateVolunteerProfile,
     changePassword,
-    submitFeedback
+    submitFeedback,
+    requestCoordinatorRole,
+    respondCoordinatorMember,
+    supplementRegistration
   } = useApp();
 
   const [selectedCertReg, setSelectedCertReg] = useState(null);
   const [feedbackTitle, setFeedbackTitle] = useState('');
   const [feedbackContent, setFeedbackContent] = useState('');
   const [feedbackTarget, setFeedbackTarget] = useState('system');
+  const [coordOrgId, setCoordOrgId] = useState('');
+  const [coordNote, setCoordNote] = useState('');
+
+  const myUserId = currentUser?.userId || currentUser?.id;
+
+  // Lời mời & đơn xin làm Điều phối viên của TNV này
+  const myInvites = organizationMembers.filter((m) => m.user_id === myUserId && m.request_status === 'INVITED');
+  const myCoordRequests = organizationMembers.filter((m) => m.user_id === myUserId);
 
   // My registrations
   const myRegistrations = registrations.filter(
-    (r) => r.volunteerId === currentUser?.id && r.status !== 'cancelled'
+    (r) => r.volunteerId === myUserId && r.status !== 'WITHDRAWN' && r.status !== 'cancelled'
   );
 
-  const pendingRegs = myRegistrations.filter((r) => r.status === 'pending');
-  const approvedRegs = myRegistrations.filter((r) => r.status === 'approved' && r.attendanceStatus !== 'present');
-  const completedRegs = myRegistrations.filter((r) => r.attendanceStatus === 'present');
+  const pendingRegs = myRegistrations.filter((r) => r.status === 'PENDING' || r.status === 'NEEDS_INFO' || r.status === 'pending');
+  const approvedRegs = myRegistrations.filter(
+    (r) => (r.status === 'APPROVED' || r.status === 'approved') && r.hoursConfirmed <= 0 && r.attendanceStatus !== 'present'
+  );
+  const completedRegs = myRegistrations.filter(
+    (r) => r.hoursConfirmed > 0 || r.attendanceStatus === 'present' || r.participation?.result === 'COMPLETED'
+  );
 
   // Active calendar registrations (exclude rejected, sort by activity startDate)
   const calendarRegs = myRegistrations
-    .filter((r) => r.status === 'pending' || r.status === 'approved')
+    .filter((r) => ['PENDING', 'NEEDS_INFO', 'APPROVED', 'pending', 'approved'].includes(r.status))
     .sort((a, b) => {
       const actA = activities.find((act) => act.id === a.activityId);
       const actB = activities.find((act) => act.id === b.activityId);
@@ -293,6 +310,35 @@ export const VolunteerDashboard = ({
 
   return (
     <div className="space-y-7 pb-16">
+      {/* Lời mời làm Điều phối viên từ Tổ chức */}
+      {myInvites.length > 0 && (
+        <div className="bg-indigo-50 border border-indigo-200 p-4 rounded-2xl space-y-3 text-xs">
+          <h4 className="font-bold text-sm text-indigo-900">🎉 Bạn có lời mời làm Điều Phối Viên!</h4>
+          {myInvites.map((inv) => (
+            <div key={inv.member_id} className="bg-white p-3 rounded-xl border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-slate-900">{inv.organization_name} — <span className="text-indigo-700">{inv.position_name}</span></p>
+                {inv.request_note && <p className="text-slate-600 mt-0.5">{inv.request_note}</p>}
+              </div>
+              <div className="flex gap-2 shrink-0">
+                <button
+                  onClick={() => respondCoordinatorMember(inv.member_id, true)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                >
+                  Chấp nhận
+                </button>
+                <button
+                  onClick={() => respondCoordinatorMember(inv.member_id, false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold cursor-pointer"
+                >
+                  Từ chối
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Account Pending Banner if user is not approved */}
       {currentUser?.status === 'pending' && (
         <div className="bg-[#fef8e6] border border-[#eaae1a]/50 p-4 rounded-2xl flex items-start gap-3 text-[#735104] text-xs">
@@ -324,11 +370,11 @@ export const VolunteerDashboard = ({
                     {currentUser?.fullName}
                   </h1>
                   <span className={`text-[11px] font-bold px-3 py-0.5 rounded-full ${
-                    currentUser?.status === 'approved'
+                    currentUser?.status === 'ACTIVE' || currentUser?.status === 'approved'
                       ? 'bg-[#e8f2ed] text-[#0d530e] border border-[#0d530e]/20'
                       : 'bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/40'
                   }`}>
-                    {currentUser?.status === 'approved' ? '✓ Đã Xác Thực' : '⏳ Chờ Duyệt'}
+                    {currentUser?.status === 'ACTIVE' || currentUser?.status === 'approved' ? '✓ Đã Xác Thực' : '⏳ Chờ Duyệt'}
                   </span>
                 </div>
                 <p className="text-xs text-[#5a6b5c] mt-1">{currentUser?.email} • {currentUser?.phone}</p>
@@ -546,6 +592,63 @@ export const VolunteerDashboard = ({
             </div>
           )}
 
+          {/* Đăng ký làm Điều phối viên cho Tổ chức */}
+          <div className="vv-card p-6 space-y-4">
+            <div>
+              <h3 className="font-bold text-[#0d530e] text-base">Đăng Ký Tham Gia Nhân Sự Điều Phối Viên</h3>
+              <p className="text-xs text-[#5a6b5c] mt-0.5">
+                Tài khoản tình nguyện viên có thể gửi đơn xin làm Điều phối viên (hỗ trợ điểm danh theo ca) cho một tổ chức hoạt động.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 text-xs">
+              <select
+                value={coordOrgId}
+                onChange={(e) => setCoordOrgId(e.target.value)}
+                className="vv-input p-2.5 flex-1"
+              >
+                <option value="">-- Chọn Tổ chức muốn xin làm Điều phối viên --</option>
+                {organizations
+                  .filter((o) => o.status === 'ACTIVE' || o.status === 'active')
+                  .map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+              </select>
+              <input
+                type="text"
+                value={coordNote}
+                onChange={(e) => setCoordNote(e.target.value)}
+                placeholder="Lời nhắn / Kinh nghiệm điều phối..."
+                className="vv-input p-2.5 flex-1"
+              />
+              <button
+                type="button"
+                disabled={!coordOrgId}
+                onClick={async () => {
+                  const res = await requestCoordinatorRole({ organizationId: coordOrgId, note: coordNote });
+                  if (res?.success) {
+                    setCoordOrgId('');
+                    setCoordNote('');
+                  }
+                }}
+                className="vv-btn-primary px-5 py-2.5 font-bold disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                Gửi Đơn Điều Phối Viên
+              </button>
+            </div>
+            {myCoordRequests.length > 0 && (
+              <div className="space-y-1.5 pt-2">
+                {myCoordRequests.map((m) => (
+                  <div key={m.member_id} className="text-xs flex items-center justify-between bg-[#f5f9f7] px-3 py-2 rounded-xl border border-[#0d530e]/10">
+                    <span className="font-semibold text-[#1f2d20]">{m.organization_name} ({m.position_name})</span>
+                    <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-white border border-slate-200">{m.request_status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -562,7 +665,7 @@ export const VolunteerDashboard = ({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {activities
-                .filter((a) => a.approvalStatus === 'approved' && a.status === 'recruiting')
+                .filter((a) => a.status === 'OPEN' || (a.approvalStatus === 'approved' && a.status === 'recruiting'))
                 .slice(0, 3)
                 .map((act) => (
                   <ActivityCard key={act.id} activity={act} onSelect={onSelectActivity} />

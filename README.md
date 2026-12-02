@@ -16,6 +16,7 @@ Khi truy cập vào hệ thống tại **`http://localhost:5173/`**, trang web m
 | **Trần Thị Mai** | `tranmai99@gmail.com` | `123456` | **Đã duyệt** | Đã tích lũy **36 giờ công**, hoàn thành 6 hoạt động, đánh giá 5.0 sao. |
 | **Lê Hoàng Long** | `hoanglong.le@gmail.com` | `123456` | **Đã duyệt** | Đã tích lũy **16 giờ công**, kỹ năng cứu hộ nước, thể lực tốt. |
 | **Phạm Quỳnh Chi** | `quynhchi.volunteer@gmail.com` | `123456` | **Chờ duyệt** | Tài khoản mới đăng ký, dùng để kiểm thử luồng Admin duyệt hồ sơ TNV mới (Quy trình 1). |
+| **Điều phối viên Green Life** | `dieuphoivien@greenlife.vn` | `123456` | **Đã duyệt** | Điều phối viên của tổ chức Green Life. |
 
 ---
 

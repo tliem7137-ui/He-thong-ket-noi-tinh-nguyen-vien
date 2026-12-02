@@ -21,26 +21,34 @@ export const ActivityCard = ({ activity, onSelect }) => {
         </span>
       );
     }
-    if (activity.status === 'full' || activity.volunteersRegistered >= activity.volunteersNeeded) {
+    if (activity.status === 'ONGOING') {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/50 shadow-xs">
-          <Users className="w-3 h-3 text-[#d49b11]" />
-          Đã Đủ Số Lượng
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-xs">
+          <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse"></span>
+          Đang Diễn Ra
         </span>
       );
     }
-    if (activity.approvalStatus === 'pending') {
+    if (activity.status === 'CLOSED' || activity.status === 'full' || activity.volunteersApproved >= activity.volunteersNeeded) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/50 shadow-xs">
+          <Users className="w-3 h-3 text-[#d49b11]" />
+          Đã Đóng / Đủ Chỗ
+        </span>
+      );
+    }
+    if (activity.status === 'DRAFT' || activity.approvalStatus === 'pending') {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/50 shadow-xs">
           <AlertCircle className="w-3 h-3 text-[#d49b11]" />
-          Chờ Admin Duyệt
+          Bản Nháp / Chờ Công Bố
         </span>
       );
     }
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#e8f2ed]/95 text-[#0d530e] border border-[#0d530e]/20 shadow-xs">
         <span className="w-1.5 h-1.5 rounded-full bg-[#0d530e] animate-pulse"></span>
-        Đang Tuyển TNV
+        Đang Mở Đăng Ký
       </span>
     );
   };
