@@ -115,18 +115,23 @@ const MainApp = () => {
       return;
     }
     if (window.location.pathname !== '/login') {
-      window.history.pushState({}, '', '/login');
+      if (window.location.pathname === '/register') {
+        window.history.replaceState(window.history.state, '', '/login');
+      } else {
+        window.history.pushState({ userAuthModal: true }, '', '/login');
+      }
     }
     setLoginModalOpen(true);
     setRegisterModalOpen(false);
   };
 
-  const closeUserLogin = () => {
+  const closeUserLogin = useCallback(() => {
     setLoginModalOpen(false);
     if (window.location.pathname === '/login') {
-      window.history.pushState({}, '', '/');
+      if (window.history.state?.userAuthModal) window.history.back();
+      else window.history.replaceState({}, '', '/');
     }
-  };
+  }, []);
 
   const openUserRegister = () => {
     if (userRole !== 'guest') {
@@ -134,7 +139,11 @@ const MainApp = () => {
       return;
     }
     if (window.location.pathname !== '/register') {
-      window.history.pushState({}, '', '/register');
+      if (window.location.pathname === '/login') {
+        window.history.replaceState(window.history.state, '', '/register');
+      } else {
+        window.history.pushState({ userAuthModal: true }, '', '/register');
+      }
     }
     setRegisterModalOpen(true);
     setLoginModalOpen(false);
@@ -143,7 +152,8 @@ const MainApp = () => {
   const closeUserRegister = () => {
     setRegisterModalOpen(false);
     if (window.location.pathname === '/register') {
-      window.history.pushState({}, '', '/');
+      if (window.history.state?.userAuthModal) window.history.back();
+      else window.history.replaceState({}, '', '/');
     }
   };
 
@@ -180,6 +190,8 @@ const MainApp = () => {
         return 'registrations';
       case 'org_attendance':
         return 'attendance';
+      case 'org_coordinators':
+        return 'coordinators';
       case 'org_profile':
         return 'profile';
 
@@ -198,6 +210,8 @@ const MainApp = () => {
         return 'feedback';
       case 'admin_broadcast':
         return 'broadcast';
+      case 'admin_audit_logs':
+        return 'audit_logs';
       case 'admin_settings':
         return 'settings';
 
@@ -224,7 +238,8 @@ const MainApp = () => {
         activities: 'org_activities',
         registrations: 'org_registrations',
         attendance: 'org_attendance',
-        profile: 'org_profile'
+        profile: 'org_profile',
+        coordinators: 'org_coordinators'
       };
       setActiveTab(mapping[newSubTab] || 'org_dashboard');
     } else if (userRole === 'admin') {
@@ -236,7 +251,8 @@ const MainApp = () => {
         categories_locations: 'admin_categories',
         feedback: 'admin_feedback',
         broadcast: 'admin_broadcast',
-        settings: 'admin_settings'
+        settings: 'admin_settings',
+        audit_logs: 'admin_audit_logs'
       };
       setActiveTab(mapping[newSubTab] || 'admin_dashboard');
     }
@@ -281,6 +297,7 @@ const MainApp = () => {
             tabSelection={tabSelection}
             onSelectActivity={handleSelectActivity}
             onOpenRegister={openUserRegister}
+            onOpenDashboard={() => setActiveTab(getDefaultTabForRole(userRole))}
           />
         ) : userRole === 'volunteer' ? (
           <VolunteerDashboard
@@ -298,6 +315,7 @@ const MainApp = () => {
           />
         ) : userRole === 'coordinator' ? (
           <CoordinatorDashboard
+            onExplore={() => setActiveTab('explore')}
             activeSubTab={activeTab === 'coord_adjustments' ? 'adjustments' : activeTab === 'coord_volunteer' ? 'volunteer_mode' : 'overview'}
             setActiveSubTab={(sub) => {
               if (sub === 'adjustments') setActiveTab('coord_adjustments');
@@ -316,17 +334,13 @@ const MainApp = () => {
       </main>
 
       {/* 3. Modals */}
-      <LoginModal
-        isOpen={effectiveLoginOpen}
-        onClose={closeUserLogin}
-        onSwitchToRegister={openUserRegister}
-      />
+      {effectiveLoginOpen && (
+        <LoginModal isOpen onClose={closeUserLogin} onSwitchToRegister={openUserRegister} />
+      )}
 
-      <RegisterModal
-        isOpen={effectiveRegisterOpen}
-        onClose={closeUserRegister}
-        onSwitchToLogin={openUserLogin}
-      />
+      {effectiveRegisterOpen && (
+        <RegisterModal isOpen onClose={closeUserRegister} onSwitchToLogin={openUserLogin} />
+      )}
 
       <OrgCreateActivityModal
         isOpen={createActivityModalOpen}
@@ -335,6 +349,7 @@ const MainApp = () => {
       />
 
       <ActivityDetailModal
+        key={selectedActivityId}
         activity={selectedActivity}
         isOpen={!!selectedActivity}
         onClose={() => setSelectedActivityId(null)}

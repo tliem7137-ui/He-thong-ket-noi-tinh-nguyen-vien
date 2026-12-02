@@ -1,5 +1,7 @@
+import { recruitmentStatus } from '../../data/participation';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/useApp';
+import { useModalClose } from '../../hooks/useModalClose';
 import { ActivityCard } from '../../components/ActivityCard';
 import { StoriesGuest } from './StoriesGuest';
 import {
@@ -11,16 +13,36 @@ import {
   ShieldCheck,
   CheckCircle2,
   Calendar,
-  Compass
+  Compass,
+  Building2,
+  X
 } from 'lucide-react';
 
-export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) => {
-  const { activities, categories, locations, organizations } = useApp();
+const searchableText = (value) => String(value ?? '').toLocaleLowerCase('vi-VN')
+  .normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+
+const organizationWebsite = (value) => {
+  if (!value) return null;
+  try {
+    const url = new URL(value.includes('://') ? value : `https://${value}`);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister, onOpenDashboard }) => {
+  const { activities, categories, locations, organizations, userRole } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedLocation, setSelectedLocation] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
+  const [selectedOrgId, setSelectedOrgId] = useState(null);
+  const selectedOrg = organizations.find((org) => org.id === selectedOrgId);
+  const closeOrganization = () => setSelectedOrgId(null);
+  const { handleBackdropClick } = useModalClose(Boolean(selectedOrg), closeOrganization);
+  const website = organizationWebsite(selectedOrg?.website);
 
   useEffect(() => {
     const activeTab = tabSelection?.tab ?? 'home';
@@ -41,17 +63,16 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
   // Filter public programs (exclude DRAFT & CANCELLED)
   const publicActivities = activities.filter(
     (a) =>
-      a.status !== 'DRAFT' &&
-      a.status !== 'CANCELLED' &&
-      a.status !== 'cancelled' &&
-      (!a.approvalStatus || a.approvalStatus === 'approved')
+      !a.archived &&
+      !['DRAFT', 'CANCELLED'].includes(a.status?.toUpperCase()) &&
+      (!a.approvalStatus || a.approvalStatus.toUpperCase() === 'APPROVED')
   );
 
+  const organizationActivities = selectedOrg ? publicActivities.filter((activity) => activity.organizationId === selectedOrg.id) : [];
+  const query = searchableText(searchTerm.trim());
   const filteredActivities = publicActivities.filter((act) => {
-    const matchesSearch =
-      act.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      act.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      act.organizationName.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = [act.title, act.description, act.organizationName, act.locationName, act.specificAddress]
+      .some((field) => searchableText(field).includes(query));
 
     const matchesCategory = selectedCategory === 'all' || String(act.categoryId) === String(selectedCategory);
     const selLocName = locations.find((l) => String(l.id) === String(selectedLocation))?.name;
@@ -59,11 +80,7 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
       selectedLocation === 'all' ||
       String(act.locationId) === String(selectedLocation) ||
       (selLocName && act.locationName === selLocName);
-    const matchesStatus =
-      selectedStatus === 'all' ||
-      (selectedStatus === 'recruiting' && (act.status === 'OPEN' || act.status === 'recruiting')) ||
-      (selectedStatus === 'full' && (act.status === 'CLOSED' || act.status === 'ONGOING' || act.status === 'full')) ||
-      (selectedStatus === 'completed' && (act.status === 'COMPLETED' || act.status === 'completed'));
+    const matchesStatus = selectedStatus === 'all' || recruitmentStatus(act) === selectedStatus;
 
     return matchesSearch && matchesCategory && matchesLocation && matchesStatus;
   });
@@ -101,10 +118,10 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
               <button
-                onClick={onOpenRegister}
+                onClick={userRole === 'guest' ? onOpenRegister : onOpenDashboard}
                 className="vv-btn-gold px-7 py-3.5 font-bold text-sm shadow-lg flex items-center gap-2 cursor-pointer"
               >
-                <span>Trở Thành Tình Nguyện Viên</span>
+                <span>{userRole === 'guest' ? 'Trở Thành Tình Nguyện Viên' : 'Vào Bảng Điều Khiển'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -159,7 +176,7 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
             </h2>
             <div className="w-14 h-[3px] rounded-full vv-gold-underline mx-auto mt-3.5 mb-3" />
             <p className="text-sm text-[#555555]">
-              Quy trình khép kín từ đăng ký đến xác nhận giờ công theo chuẩn đề tài
+              Theo dõi các bước từ đăng ký đến xác nhận giờ công
             </p>
           </div>
 
@@ -259,8 +276,11 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
                   className="vv-input w-full px-3.5 py-2.5 text-xs sm:text-[13px]"
                 >
                   <option value="all">Tất cả trạng thái</option>
-                  <option value="recruiting">Đang tuyển tình nguyện viên</option>
+                  <option value="open">Đang tuyển tình nguyện viên</option>
                   <option value="full">Đã đủ số lượng</option>
+                  <option value="expired">Đã hết hạn đăng ký</option>
+                  <option value="closed">Đã đóng đăng ký</option>
+                  <option value="ongoing">Đang diễn ra</option>
                   <option value="completed">Đã kết thúc</option>
                 </select>
               </div>
@@ -323,19 +343,19 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {organizations
-                  .filter((o) => o.status === 'ACTIVE' || o.status === 'active')
+                  .filter((o) => o.status?.toUpperCase() === 'ACTIVE')
                   .map((org) => (
-                    <div
+                    <article
                       key={org.id}
-                      className="p-5 rounded-2xl bg-white/8 backdrop-blur-xs border border-white/18 hover:bg-white/14 hover:border-[#eaae1a]/60 transition-all flex flex-col justify-between"
+                      className="relative p-5 rounded-2xl bg-white/8 backdrop-blur-xs border border-white/18 hover:bg-white/14 hover:border-[#eaae1a]/60 transition-all flex flex-col justify-between"
                     >
                       <div>
                         <div className="flex items-center gap-3.5 mb-3.5">
-                          <img
-                            src={org.logo || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?w=150&auto=format&fit=crop&q=80'}
-                            alt={org.name}
-                            className="w-12 h-12 rounded-full object-cover ring-2 ring-[#eaae1a]/70 shrink-0"
-                          />
+                          {org.logo ? (
+                            <img src={org.logo} alt="" className="size-12 rounded-full object-cover ring-2 ring-[#eaae1a]/70 shrink-0" />
+                          ) : (
+                            <span className="size-12 rounded-full grid place-items-center bg-white/15 text-[#f6c453] ring-2 ring-[#eaae1a]/70 shrink-0"><Building2 className="size-5" /></span>
+                          )}
                           <div className="min-w-0">
                             <h4 className="font-bold text-sm text-white line-clamp-1">{org.name}</h4>
                             <span className="text-[11px] text-[#f6c453] font-medium flex items-center gap-1 mt-0.5">
@@ -353,13 +373,45 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister }) =>
                         <span className="truncate">{(org.address || 'Toàn quốc').split(',').slice(-1)[0].trim()}</span>
                         <span className="text-[#f6c453] font-semibold shrink-0">{org.type || 'Đơn vị Tổ chức'}</span>
                       </div>
-                    </div>
+                      <button type="button" onClick={() => setSelectedOrgId(org.id)} aria-label={`Xem thông tin ${org.name}`} className="absolute inset-0 rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eaae1a]" />
+                    </article>
                   ))}
               </div>
             </div>
           </div>
         </div>
       </section>
+      {selectedOrg && (
+        <div onClick={handleBackdropClick} className="fixed inset-0 z-50 grid place-items-center bg-[#0d1f16]/65 p-4 backdrop-blur-xs">
+          <section role="dialog" aria-modal="true" aria-labelledby="organization-detail-title" className="vv-card w-full max-w-xl max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4">
+            <header className="flex items-start justify-between gap-3">
+              <h2 id="organization-detail-title" className="text-lg font-bold text-[#0d530e]">{selectedOrg.name}</h2>
+              <button type="button" onClick={closeOrganization} aria-label="Đóng" className="shrink-0 rounded-full p-2 -mt-1 hover:bg-[#e8f2ed] text-[#0d530e] cursor-pointer"><X className="size-5" /></button>
+            </header>
+            {selectedOrg.description && <p className="text-sm text-[#445447]">{selectedOrg.description}</p>}
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 rounded-xl bg-[#f5f9f7] p-4 text-xs">
+              <dt className="font-semibold">Giấy phép</dt><dd>{selectedOrg.licenseNumber || selectedOrg.code || 'Chưa cập nhật'}</dd>
+              <dt className="font-semibold">Địa chỉ</dt><dd>{selectedOrg.address || 'Chưa cập nhật'}</dd>
+              <dt className="font-semibold">Website</dt><dd className="min-w-0 break-words">{website ? <a href={website} target="_blank" rel="noreferrer" className="underline text-[#0d530e]">{selectedOrg.website}</a> : 'Chưa cập nhật'}</dd>
+              <dt className="font-semibold">Email</dt><dd className="min-w-0 break-words">{selectedOrg.email || 'Chưa cập nhật'}</dd>
+            </dl>
+            <div>
+              <h3 className="font-bold text-sm text-[#0d530e] mb-2">Hoạt động của tổ chức</h3>
+              {organizationActivities.length > 0 ? (
+                <ul className="space-y-2">
+                  {organizationActivities.map((activity) => (
+                    <li key={activity.id}>
+                      <button type="button" onClick={() => { closeOrganization(); onSelectActivity(activity); }} className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#0d530e]/15 p-3 text-left text-xs font-semibold text-[#0d530e] hover:bg-[#e8f2ed] cursor-pointer">
+                        {activity.title}<ArrowRight className="size-4 shrink-0" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-xs text-[#5a6b5c]">Chưa có hoạt động công khai.</p>}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 };

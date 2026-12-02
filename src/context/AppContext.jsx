@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   initialCategories,
   initialLocations,
@@ -12,8 +12,8 @@ import {
   initialFeedbacks,
   initialSystemSettings
 } from '../data/initialData';
-import confetti from 'canvas-confetti';
 import { AppContext } from './useApp';
+import { enumLabel } from '../data/participation';
 
 const STORAGE_KEYS = {
   CURRENT_USER: 'vconnect_current_user',
@@ -158,7 +158,7 @@ export const AppProvider = ({ children }) => {
     if (d.volunteerEvaluations) setVolunteerEvaluations(d.volunteerEvaluations);
     if (d.notifications) setNotifications(d.notifications);
     if (d.feedbacks) setFeedbacks(d.feedbacks);
-    if (d.settings) setSettings(d.settings);
+    setSettings({ ...initialSystemSettings, ...d.settings });
     if (d.skills) setSkills(d.skills);
     if (d.roles) setRoles(d.roles);
     if (d.users) setUsers(d.users);
@@ -168,57 +168,41 @@ export const AppProvider = ({ children }) => {
     if (d.auditLogs) setAuditLogs(d.auditLogs);
   }, []);
 
+  const apiFetch = useCallback((path, options = {}) => {
+    const headers = { ...(options.headers || {}) };
+    if (options.body) headers['Content-Type'] = 'application/json';
+    if (authToken) headers.Authorization = 'Bearer ' + authToken;
+    return fetch(API_BASE + path, { ...options, headers });
+  }, [authToken]);
+
+  const bootstrapRequest = useRef(null);
   const syncWithBackend = useCallback(async () => {
+    bootstrapRequest.current?.abort();
+    const request = new AbortController();
+    bootstrapRequest.current = request;
     try {
-      const res = await fetch(`${API_BASE}/bootstrap`);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.data) {
-          applyBootstrapData(json.data);
-          setBackendOnline(true);
-        }
-      }
+      const res = await apiFetch('/bootstrap', { signal: request.signal });
+      if (!res.ok) throw new Error('Bootstrap failed');
+      const { success, data } = await res.json();
+      if (request.signal.aborted) return true;
+      if (!success || !data) throw new Error('Invalid bootstrap response');
+      applyBootstrapData(data);
+      setBackendOnline(true);
+      return true;
     } catch {
+      if (request.signal.aborted) return true;
       setBackendOnline(false);
+      return false;
     }
-  }, [applyBootstrapData]);
+  }, [apiFetch, applyBootstrapData]);
 
-  // Initial load from backend
   useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await fetch(`${API_BASE}/bootstrap`);
-        if (res.ok && active) {
-          const json = await res.json();
-          if (json.success && json.data && active) {
-            applyBootstrapData(json.data);
-            setBackendOnline(true);
-          }
-        }
-      } catch {
-        if (active) setBackendOnline(false);
-      }
-    })();
+    const refresh = setTimeout(syncWithBackend, 0);
     return () => {
-      active = false;
+      clearTimeout(refresh);
+      bootstrapRequest.current?.abort();
     };
-  }, [applyBootstrapData]);
-
-  // Authenticated fetch helper
-  const apiFetch = useCallback(
-    (path, options = {}) => {
-      const headers = { ...(options.headers || {}) };
-      if (options.body && !headers['Content-Type']) {
-        headers['Content-Type'] = 'application/json';
-      }
-      if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`;
-      }
-      return fetch(`${API_BASE}${path}`, { ...options, headers });
-    },
-    [authToken]
-  );
+  }, [syncWithBackend]);
 
   const logout = useCallback(() => {
     setUserRole('guest');
@@ -243,7 +227,6 @@ export const AppProvider = ({ children }) => {
       if (res.ok && data.success) {
         setSession(data.role, data.user, data.token || '');
         showToast(`Đăng nhập thành công! Chào mừng ${data.user.fullName || data.user.name}`, 'success');
-        syncWithBackend();
         return { success: true };
       }
       const errorCode = data.error || 'invalid_credentials';
@@ -258,7 +241,7 @@ export const AppProvider = ({ children }) => {
     try {
       const res = await apiFetch('/auth/change-password', {
         method: 'POST',
-        body: JSON.stringify({ oldPassword, newPassword })
+        body: JSON.stringify({ currentPassword: oldPassword, newPassword })
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -273,730 +256,110 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  // Notifications
-  const markNotificationAsRead = async (id) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-    try {
-      await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
-    } catch {
-      // Ignore network failure on read marker
-    }
-  };
+  const pendingActions = useRef(new Set());
 
-  const markAllNotificationsAsRead = async (targetUserId) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.userId === targetUserId ? { ...n, read: true } : n))
-    );
+  const mutate = async (method, endpoint, body, successMessage) => {
+    const action = method + ' ' + endpoint;
+    if (pendingActions.current.has(action)) return { success: false };
+    pendingActions.current.add(action);
     try {
-      await apiFetch('/notifications/read-all', {
-        method: 'POST',
-        body: JSON.stringify({ userId: targetUserId })
-      });
-    } catch {
-      // Ignore network failure on read marker
-    }
-  };
-
-  // Activities
-  const createActivity = async (data) => {
-    if (!currentUser || userRole !== 'organization') {
-      return { success: false, error: 'Chỉ tổ chức mới có quyền tạo hoạt động!' };
-    }
-    try {
-      const res = await apiFetch('/activities', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...data,
-          organizationId: currentUser.id,
-          organizationName: currentUser.name
-        })
-      });
-      const resData = await res.json();
-      if (res.ok && resData.success) {
-        setActivities((prev) => [resData.activity, ...prev]);
-        showToast('Tạo hoạt động thành công! Đang chờ Quản trị viên duyệt để công khai.', 'success');
-        syncWithBackend();
-        return { success: true, activity: resData.activity };
+      const res = await apiFetch(endpoint, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        const error = data?.error || 'Máy chủ không thể hoàn tất thao tác. Vui lòng thử lại.';
+        showToast(error, 'error');
+        return { success: false, error };
       }
-      return { success: false, error: resData.error || 'Không thể tạo hoạt động.' };
-    } catch {
-      return { success: false, error: 'Lỗi máy chủ khi tạo hoạt động.' };
-    }
-  };
-
-  const updateActivity = async (id, data) => {
-    try {
-      const res = await apiFetch(`/activities/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data)
-      });
-      const resData = await res.json();
-      if (res.ok && resData.success) {
-        setActivities((prev) => prev.map((act) => (act.id === id ? resData.activity : act)));
-        showToast(
-          resData.resubmitted
-            ? 'Đã cập nhật hoạt động và gửi lại Quản trị viên kiểm duyệt!'
-            : 'Đã cập nhật thông tin hoạt động!',
-          'success'
-        );
-        syncWithBackend();
-        return { success: true, activity: resData.activity };
+      if (successMessage) showToast(successMessage, 'success');
+      if (!(await syncWithBackend())) {
+        showToast('Đã lưu thay đổi. Không thể tải dữ liệu mới, hãy tải lại trang để xem kết quả.', 'warning');
       }
-      showToast(resData.error || 'Không thể cập nhật hoạt động.', 'error');
-      return { success: false, error: resData.error };
-    } catch {
-      showToast('Lỗi máy chủ khi cập nhật hoạt động.', 'error');
-      return { success: false, error: 'Lỗi kết nối.' };
-    }
-  };
-
-  const cancelActivity = async (id, reason) => {
-    try {
-      const res = await apiFetch(`/activities/${id}/cancel`, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setActivities((prev) =>
-          prev.map((a) => (a.id === id ? { ...a, status: 'cancelled', cancelReason: reason } : a))
-        );
-        syncWithBackend();
-        showToast('Đã hủy hoạt động và thông báo tới TNV.', 'warning');
-      } else {
-        showToast(data.error || 'Không thể hủy hoạt động.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi hủy hoạt động.', 'error');
-    }
-  };
-
-  const toggleActivityRecruiting = async (id) => {
-    try {
-      const res = await apiFetch(`/activities/${id}/toggle-recruiting`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setActivities((prev) =>
-          prev.map((a) => (a.id === id ? { ...a, status: data.status } : a))
-        );
-        showToast(`Đã chuyển trạng thái sang: ${data.status === 'recruiting' ? 'Đang tuyển' : 'Đã đóng tuyển'}`, 'info');
-      } else {
-        showToast(data.error || 'Không thể đổi trạng thái tuyển.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi cập nhật trạng thái tuyển.', 'error');
-    }
-  };
-
-  // Registrations (Quy trình 4 & 5)
-  const registerForActivity = async (activityId, message = '') => {
-    if (!currentUser || userRole !== 'volunteer') {
-      return { success: false, error: 'Vui lòng đăng nhập với vai trò Tình nguyện viên!' };
-    }
-    if (currentUser.status !== 'approved') {
-      return { success: false, error: 'Tài khoản chưa được duyệt, chưa thể đăng ký!' };
-    }
-
-    try {
-      const res = await apiFetch('/registrations', {
-        method: 'POST',
-        body: JSON.stringify({
-          activityId,
-          volunteerId: currentUser.id,
-          message
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) => [data.registration, ...prev]);
-        showToast('Đăng ký tham gia thành công! Đang chờ Ban tổ chức xét duyệt.', 'success');
-        syncWithBackend();
-        return { success: true };
-      }
-      const errMsg = data.error || 'Không thể đăng ký.';
-      showToast(errMsg, 'error');
-      return { success: false, error: errMsg };
-    } catch {
-      return { success: false, error: 'Lỗi máy chủ khi đăng ký.' };
-    }
-  };
-
-  const cancelRegistration = async (regId) => {
-    try {
-      const res = await apiFetch(`/registrations/${regId}/cancel`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) =>
-          prev.map((r) => (r.id === regId ? { ...r, status: 'cancelled' } : r))
-        );
-        syncWithBackend();
-        showToast('Đã hủy đăng ký hoạt động.', 'info');
-      } else {
-        showToast(data.error || 'Không thể hủy đăng ký.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi hủy đăng ký.', 'error');
-    }
-  };
-
-  const approveRegistration = async (regId) => {
-    try {
-      const res = await apiFetch(`/registrations/${regId}/approve`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) =>
-          prev.map((r) => (r.id === regId ? data.registration : r))
-        );
-        syncWithBackend();
-        showToast('Đã duyệt tình nguyện viên thành công!', 'success');
-      } else {
-        showToast(data.error || 'Không thể duyệt đăng ký.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi duyệt đăng ký.', 'error');
-    }
-  };
-
-  const rejectRegistration = async (regId, reason) => {
-    try {
-      const res = await apiFetch(`/registrations/${regId}/reject`, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) =>
-          prev.map((r) => (r.id === regId ? data.registration : r))
-        );
-        syncWithBackend();
-        showToast('Đã gửi thông báo từ chối tới tình nguyện viên.', 'info');
-      } else {
-        showToast(data.error || 'Không thể từ chối đăng ký.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi từ chối đăng ký.', 'error');
-    }
-  };
-
-  const confirmVolunteerAttendance = async (regId) => {
-    try {
-      const res = await apiFetch(`/registrations/${regId}/confirm-attendance`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) =>
-          prev.map((r) => (r.id === regId ? { ...r, confirmedByVolunteer: true } : r))
-        );
-        showToast('Đã xác nhận sẵn sàng tham gia hoạt động!', 'success');
-      } else {
-        showToast(data.error || 'Không thể xác nhận tham gia.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi xác nhận tham gia.', 'error');
-    }
-  };
-
-  // Điểm danh & Ghi nhận giờ công (Quy trình 6)
-  const markAttendance = async (regId, status) => {
-    try {
-      const res = await apiFetch(`/registrations/${regId}/mark-attendance`, {
-        method: 'POST',
-        body: JSON.stringify({ status })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) =>
-          prev.map((r) => (r.id === regId ? data.registration : r))
-        );
-        if (data.volunteer) {
-          setVolunteers((prev) =>
-            prev.map((v) => (v.id === data.volunteer.id ? data.volunteer : v))
-          );
-        }
-        if (status === 'present') {
-          try {
-            confetti({ particleCount: 60, spread: 60, origin: { y: 0.7 } });
-          } catch {
-            // Ignore confetti errors
-          }
-          showToast(`Đã điểm danh CÓ MẶT (+${data.registration.hoursConfirmed}h công)!`, 'success');
-        } else {
-          showToast('Đã ghi nhận VẮNG MẶT.', 'info');
-        }
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể điểm danh.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi điểm danh.', 'error');
-    }
-  };
-
-  const completeActivity = async (activityId) => {
-    try {
-      const res = await apiFetch(`/activities/${activityId}/complete`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setActivities((prev) =>
-          prev.map((a) => (a.id === activityId ? { ...a, status: 'completed' } : a))
-        );
-        showToast('Hoạt động đã kết thúc và chuyển sang trạng thái Hoàn thành!', 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể kết thúc hoạt động.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi kết thúc hoạt động.', 'error');
-    }
-  };
-
-  // Reviews & Evaluations (Quy trình 7)
-  const submitActivityReview = async (activityId, rating, comment) => {
-    if (!currentUser || userRole !== 'volunteer') return { success: false, error: 'Cần quyền TNV' };
-    try {
-      const res = await apiFetch('/reviews', {
-        method: 'POST',
-        body: JSON.stringify({
-          activityId,
-          volunteerId: currentUser.id,
-          rating,
-          comment
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setReviews((prev) => [data.review, ...prev]);
-        setRegistrations((prev) =>
-          prev.map((r) =>
-            r.activityId === activityId && r.volunteerId === currentUser.id
-              ? { ...r, ratedByVolunteer: true }
-              : r
-          )
-        );
-        try {
-          confetti({ particleCount: 50, spread: 50 });
-        } catch {
-          // Ignore confetti errors
-        }
-        showToast('Cảm ơn bạn đã gửi đánh giá quý báu!', 'success');
-        syncWithBackend();
-        return { success: true };
-      }
-      const errMsg = data.error || 'Không thể gửi đánh giá.';
-      showToast(errMsg, 'error');
-      return { success: false, error: errMsg };
-    } catch {
-      return { success: false, error: 'Lỗi gửi đánh giá.' };
-    }
-  };
-
-  const submitVolunteerEvaluation = async (activityId, volunteerId, rating, feedback) => {
-    try {
-      const res = await apiFetch('/evaluations', {
-        method: 'POST',
-        body: JSON.stringify({
-          activityId,
-          volunteerId,
-          organizationId: currentUser?.id,
-          rating,
-          feedback
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setVolunteerEvaluations((prev) => [data.evaluation, ...prev]);
-        showToast('Đã gửi đánh giá cho tình nguyện viên!', 'success');
-        syncWithBackend();
-        return { success: true };
-      }
-      const errMsg = data.error || 'Không thể gửi đánh giá.';
-      showToast(errMsg, 'error');
-      return { success: false, error: errMsg };
-    } catch {
-      return { success: false, error: 'Lỗi gửi đánh giá.' };
-    }
-  };
-
-  const submitFeedback = async (title, content, targetType = 'system') => {
-    if (!currentUser) return { success: false };
-    try {
-      const res = await apiFetch('/feedbacks', {
-        method: 'POST',
-        body: JSON.stringify({
-          targetType,
-          title,
-          content
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setFeedbacks((prev) => [data.feedback, ...prev]);
-        showToast('Phản hồi của bạn đã được gửi tới Ban Quản trị!', 'success');
-        syncWithBackend();
-        return { success: true };
-      }
-      showToast(data.error || 'Không thể gửi phản hồi.', 'error');
-      return { success: false };
-    } catch {
-      showToast('Lỗi máy chủ khi gửi phản hồi.', 'error');
-      return { success: false };
-    }
-  };
-
-  // Admin Operations (Quy trình 8)
-  const approveUser = async (userId, role) => {
-    try {
-      const endpoint = role === 'volunteer' ? `/volunteers/${userId}/approve` : `/organizations/${userId}/approve`;
-      const res = await apiFetch(endpoint, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã phê duyệt tài khoản thành công!', 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể phê duyệt tài khoản.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi phê duyệt tài khoản.', 'error');
-    }
-  };
-
-  const rejectUser = async (userId, role, reason) => {
-    try {
-      const endpoint = role === 'volunteer' ? `/volunteers/${userId}/reject` : `/organizations/${userId}/reject`;
-      const res = await apiFetch(endpoint, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã từ chối tài khoản.', 'warning');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể từ chối tài khoản.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi từ chối tài khoản.', 'error');
-    }
-  };
-
-  const toggleUserLock = async (userId, role) => {
-    try {
-      const endpoint = role === 'volunteer' ? `/volunteers/${userId}/toggle-lock` : `/organizations/${userId}/toggle-lock`;
-      const res = await apiFetch(endpoint, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Đã ${data.status === 'locked' ? 'khóa' : 'mở khóa'} tài khoản.`, 'info');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể đổi trạng thái khóa.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi đổi trạng thái khóa.', 'error');
-    }
-  };
-
-  const deleteUser = async (userId, role) => {
-    try {
-      const endpoint = role === 'volunteer' ? `/volunteers/${userId}` : `/organizations/${userId}`;
-      const res = await apiFetch(endpoint, { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã xóa tài khoản khỏi hệ thống.', 'info');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể xóa tài khoản.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi xóa tài khoản.', 'error');
-    }
-  };
-
-  const approveActivity = async (activityId) => {
-    try {
-      const res = await apiFetch(`/activities/${activityId}/approve`, { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã phê duyệt hoạt động công khai!', 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể phê duyệt hoạt động.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi phê duyệt hoạt động.', 'error');
-    }
-  };
-
-  const rejectActivity = async (activityId, reason) => {
-    try {
-      const res = await apiFetch(`/activities/${activityId}/reject`, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã từ chối kiểm duyệt hoạt động.', 'warning');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể từ chối hoạt động.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi từ chối hoạt động.', 'error');
-    }
-  };
-
-  const requestActivityEdit = async (activityId, reason) => {
-    try {
-      const res = await apiFetch(`/activities/${activityId}/request-edit`, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã gửi yêu cầu chỉnh sửa tới Tổ chức!', 'info');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể gửi yêu cầu chỉnh sửa.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi gửi yêu cầu chỉnh sửa.', 'error');
-    }
-  };
-
-  const deleteActivityByAdmin = async (activityId) => {
-    try {
-      const res = await apiFetch(`/activities/${activityId}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã gỡ bỏ hoạt động khỏi hệ thống.', 'info');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể gỡ bỏ hoạt động.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi gỡ bỏ hoạt động.', 'error');
-    }
-  };
-
-  // Categories & Locations
-  const addCategory = async (name, icon, description) => {
-    try {
-      const res = await apiFetch('/categories', {
-        method: 'POST',
-        body: JSON.stringify({ name, icon, description })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Đã thêm danh mục: "${name}"`, 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể thêm danh mục.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi thêm danh mục.', 'error');
-    }
-  };
-
-  const deleteCategory = async (id) => {
-    try {
-      const res = await apiFetch(`/categories/${id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        showToast(data.error || 'Không thể xóa danh mục!', 'error');
-        return;
-      }
-      showToast('Đã xóa danh mục thành công.', 'info');
-      syncWithBackend();
-    } catch {
-      showToast('Lỗi máy chủ khi xóa danh mục.', 'error');
-    }
-  };
-
-  const addLocation = async (name, code) => {
-    try {
-      const res = await apiFetch('/locations', {
-        method: 'POST',
-        body: JSON.stringify({ name, code })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Đã thêm địa điểm "${name}"`, 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể thêm địa điểm.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi thêm địa điểm.', 'error');
-    }
-  };
-
-  const deleteLocation = async (id) => {
-    try {
-      const res = await apiFetch(`/locations/${id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        showToast(data.error || 'Không thể xóa địa điểm!', 'error');
-        return;
-      }
-      showToast('Đã xóa địa điểm thành công.', 'info');
-      syncWithBackend();
-    } catch {
-      showToast('Lỗi máy chủ khi xóa địa điểm.', 'error');
-    }
-  };
-
-  // System Broadcast & Notices
-  const sendSystemBroadcast = async (targetGroup, title, message) => {
-    try {
-      const res = await apiFetch('/notifications/broadcast', {
-        method: 'POST',
-        body: JSON.stringify({ targetGroup, title, message })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Đã phát thông báo hệ thống tới ${data.count} người dùng!`, 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể phát thông báo hệ thống.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi phát thông báo.', 'error');
-    }
-  };
-
-  const sendActivityNotificationToVolunteers = async (activityId, title, message) => {
-    try {
-      const res = await apiFetch('/notifications/send-activity', {
-        method: 'POST',
-        body: JSON.stringify({ activityId, title, message })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Đã gửi thông báo đến ${data.count} tình nguyện viên!`, 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể gửi thông báo.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi gửi thông báo.', 'error');
-    }
-  };
-
-  const updateSystemSettings = async (newSettings) => {
-    try {
-      const res = await apiFetch('/settings', {
-        method: 'PUT',
-        body: JSON.stringify(newSettings)
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Đã lưu cấu hình tham số hệ thống!', 'success');
-        syncWithBackend();
-      } else {
-        showToast(data.error || 'Không thể lưu cấu hình.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi lưu cấu hình.', 'error');
-    }
-  };
-
-  const updateVolunteerProfile = async (id, data) => {
-    try {
-      const res = await apiFetch(`/volunteers/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data)
-      });
-      const resData = await res.json();
-      if (res.ok && resData.success) {
-        showToast('Đã cập nhật hồ sơ cá nhân thành công!', 'success');
-        syncWithBackend();
-      } else {
-        showToast(resData.error || 'Không thể cập nhật hồ sơ.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi cập nhật hồ sơ.', 'error');
-    }
-  };
-
-  const updateOrgProfile = async (id, data) => {
-    try {
-      const res = await apiFetch(`/organizations/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data)
-      });
-      const resData = await res.json();
-      if (res.ok && resData.success) {
-        showToast('Đã cập nhật thông tin tổ chức thành công!', 'success');
-        syncWithBackend();
-      } else {
-        showToast(resData.error || 'Không thể cập nhật thông tin tổ chức.', 'error');
-      }
-    } catch {
-      showToast('Lỗi máy chủ khi cập nhật thông tin tổ chức.', 'error');
-    }
-  };
-
-  const resolveFeedback = async (id, adminNote = '') => {
-    try {
-      const res = await apiFetch(`/feedbacks/${id}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({ adminNote })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setFeedbacks((prev) => prev.map((f) => (f.id === id ? data.feedback : f)));
-        showToast('Đã đánh dấu xử lý phản hồi và gửi thông báo tới người dùng!', 'success');
-        syncWithBackend();
-        return { success: true };
-      }
-      showToast(data.error || 'Không thể xử lý phản hồi.', 'error');
-      return { success: false, error: data.error };
-    } catch {
-      showToast('Lỗi máy chủ khi xử lý phản hồi.', 'error');
-      return { success: false };
-    }
-  };
-
-  const resetToInitialData = async () => {
-    try {
-      const res = await apiFetch('/system/reset', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        showToast(data.error || 'Chỉ Quản trị viên mới có thể đặt lại dữ liệu hệ thống.', 'error');
-        return { success: false };
-      }
-      await syncWithBackend();
-      if (userRole !== 'admin') {
-        setSession('guest', null, '');
-      }
-      showToast('Đã khôi phục toàn bộ dữ liệu mẫu ban đầu trên Backend và Frontend!', 'info');
-      return { success: true };
-    } catch {
-      showToast('Lỗi máy chủ khi khôi phục dữ liệu.', 'error');
-      return { success: false };
-    }
-  };
-
-  // ==========================================
-  // CHƯƠNG III: ĐIỀU PHỐI VIÊN, CA, GIỜ CÔNG & QUẢN TRỊ MỞ RỘNG
-  // ==========================================
-  const postAction = async (endpoint, body = {}, successMsg = '') => {
-    try {
-      const res = await apiFetch(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(body)
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        showToast(data.error || 'Thao tác không thành công!', 'error');
-        return { success: false, error: data.error };
-      }
-      if (successMsg) showToast(successMsg, 'success');
-      await syncWithBackend();
       return { success: true, data };
     } catch {
-      showToast('Không thể kết nối máy chủ SQL Server.', 'error');
-      return { success: false };
+      const error = 'Mất kết nối khi gửi yêu cầu. Hãy kiểm tra dữ liệu trước khi thử lại.';
+      showToast(error, 'error');
+      return { success: false, error };
+    } finally {
+      pendingActions.current.delete(action);
     }
   };
+
+  const postAction = (endpoint, body, message) => mutate('POST', endpoint, body, message);
+  const putAction = (endpoint, body, message) => mutate('PUT', endpoint, body, message);
+  const deleteAction = (endpoint, message) => mutate('DELETE', endpoint, undefined, message);
+
+  const markNotificationAsRead = (id) => postAction('/notifications/' + id + '/read');
+  const markAllNotificationsAsRead = () => postAction('/notifications/read-all');
+
+  const createActivity = (data) =>
+    postAction('/activities', data, 'Đã gửi chương trình cho Quản trị viên duyệt.');
+  const updateActivity = (id, data) =>
+    putAction('/activities/' + id, data, 'Đã cập nhật chương trình.');
+  const cancelActivity = (id, reason) =>
+    postAction('/activities/' + id + '/cancel', { reason }, 'Đã hủy hoạt động và thông báo tới tình nguyện viên.');
+  const toggleActivityRecruiting = (id) =>
+    postAction('/activities/' + id + '/toggle-recruiting', {}, 'Đã cập nhật trạng thái tuyển.');
+
+  const registerForActivity = (activityId, message = '') => {
+    if (!currentUser || !['volunteer', 'coordinator'].includes(userRole)) {
+      return { success: false, error: 'Vui lòng đăng nhập bằng tài khoản tình nguyện viên hoặc điều phối viên.' };
+    }
+    if (!['ACTIVE', 'APPROVED'].includes(currentUser.status?.toUpperCase())) {
+      return { success: false, error: 'Tài khoản hiện chưa thể đăng ký tham gia.' };
+    }
+    return postAction('/registrations', { activityId, message }, 'Đã gửi đăng ký. Ban tổ chức sẽ xét duyệt.');
+  };
+
+  const cancelRegistration = (id) => postAction('/registrations/' + id + '/cancel', {}, 'Đã rút đơn đăng ký.');
+  const approveRegistration = (id) => postAction('/registrations/' + id + '/approve', {}, 'Đã duyệt đơn đăng ký.');
+  const rejectRegistration = (id, reason) =>
+    postAction('/registrations/' + id + '/reject', { reason }, 'Đã từ chối đơn và thông báo tới tình nguyện viên.');
+  const confirmVolunteerAttendance = (id) =>
+    postAction('/registrations/' + id + '/confirm-attendance', {}, 'Đã xác nhận sẽ tham gia.');
+  const completeActivity = (id) => postAction('/activities/' + id + '/complete', {}, 'Đã tổng kết chương trình.');
+
+  const submitActivityReview = (activityId, rating, comment) =>
+    postAction('/reviews', { activityId, rating, comment }, 'Đã gửi đánh giá của bạn.');
+  const submitVolunteerEvaluation = (activityId, volunteerId, rating, feedback) =>
+    postAction('/evaluations', { activityId, volunteerId, rating, feedback }, 'Đã gửi đánh giá tình nguyện viên.');
+  const submitFeedback = (title, content, targetType = 'system') =>
+    postAction('/feedbacks', { title, content, targetType }, 'Đã gửi phản hồi tới Ban Quản trị.');
+  const resolveFeedback = (id, adminNote = '') =>
+    postAction('/feedbacks/' + id + '/resolve', { adminNote }, 'Đã xử lý phản hồi và thông báo tới người gửi.');
+
+  const approveUser = (id, role) => role === 'volunteer'
+    ? updateUserStatus(id, 'ACTIVE')
+    : postAction('/organizations/' + id + '/approve', {}, 'Đã phê duyệt tổ chức.');
+  const rejectUser = (id, role, reason) => role === 'volunteer'
+    ? postAction('/users/' + id + '/status', { status: 'DISABLED', reason }, 'Đã từ chối tài khoản.')
+    : postAction('/organizations/' + id + '/reject', { reason }, 'Đã từ chối hồ sơ tổ chức.');
+  const toggleUserLock = (id, role) => role === 'volunteer'
+    ? updateUserStatus(id, volunteers.find((v) => v.id === id)?.status?.toUpperCase() === 'LOCKED' ? 'ACTIVE' : 'LOCKED')
+    : postAction('/organizations/' + id + '/toggle-lock', {}, 'Đã cập nhật trạng thái tổ chức.');
+  const deleteUser = (id, role) => deleteAction(
+    (role === 'volunteer' ? '/volunteers/' : '/organizations/') + id, 'Đã xóa tài khoản.'
+  );
+
+  const approveActivity = (id) => postAction('/activities/' + id + '/approve', {}, 'Đã duyệt và công bố hoạt động.');
+  const rejectActivity = (id, reason) =>
+    postAction('/activities/' + id + '/reject', { reason }, 'Đã từ chối hoạt động.');
+  const requestActivityEdit = (id, reason) =>
+    postAction('/activities/' + id + '/request-edit', { reason }, 'Đã gửi yêu cầu chỉnh sửa.');
+  const deleteActivityByAdmin = (id) => deleteAction('/activities/' + id, 'Đã gỡ hoạt động.');
+
+  const addCategory = (name, icon, description) =>
+    postAction('/categories', { name, description }, 'Đã thêm danh mục.');
+  const deleteCategory = (id) => deleteAction('/categories/' + id, 'Đã xóa danh mục.');
+  const addLocation = (name, code) => postAction('/locations', { name, code }, 'Đã thêm địa điểm.');
+  const deleteLocation = (id) => deleteAction('/locations/' + id, 'Đã xóa địa điểm.');
+  const sendSystemBroadcast = (targetGroup, title, message) =>
+    postAction('/notifications/broadcast', { targetGroup, title, message }, 'Đã gửi thông báo hệ thống.');
+  const sendActivityNotificationToVolunteers = (activityId, title, message) =>
+    postAction('/notifications/send-activity', { activityId, title, message }, 'Đã gửi thông báo cho tình nguyện viên.');
+  const updateSystemSettings = (data) => putAction('/settings', data, 'Đã lưu cấu hình hệ thống.');
+  const updateVolunteerProfile = (id, data) => putAction('/volunteers/' + id, data, 'Đã cập nhật hồ sơ cá nhân.');
+  const updateOrgProfile = (id, data) => putAction('/organizations/' + id, data, 'Đã cập nhật thông tin tổ chức.');
+  const resetToInitialData = () => postAction('/system/reset', {}, 'Đã khôi phục dữ liệu mẫu.');
 
   const inviteCoordinator = (payload) =>
     postAction('/organization-members/invite', payload, 'Đã gửi lời mời làm Điều phối viên!');
@@ -1034,13 +397,13 @@ export const AppProvider = ({ children }) => {
     postAction(`/registrations/${regId}/request-info`, { reason }, 'Đã gửi yêu cầu bổ sung thông tin cho TNV!');
 
   const supplementRegistration = (regId, motivation) =>
-    postAction(`/registrations/${regId}/supplement`, { motivation }, 'Đã gửi lại thông tin bổ sung (PENDING)!');
+    postAction(`/registrations/${regId}/supplement`, { motivation }, 'Đã gửi thông tin bổ sung. Đơn đang chờ xét duyệt.');
 
   const updateUserStatus = (userId, status) =>
-    postAction(`/users/${userId}/status`, { status }, `Đã cập nhật trạng thái tài khoản: ${status}`);
+    postAction(`/users/${userId}/status`, { status }, `Đã cập nhật trạng thái tài khoản: ${enumLabel(status)}`);
 
   const updateUserRole = (userId, roleCode) =>
-    postAction(`/users/${userId}/role`, { roleCode }, `Đã gán vai trò mới: ${roleCode}`);
+    postAction(`/users/${userId}/role`, { roleCode }, `Đã gán vai trò mới: ${enumLabel(roleCode)}`);
 
   const addSkill = (name, description) =>
     postAction('/skills', { name, description }, `Đã thêm kỹ năng "${name}"!`);
@@ -1100,7 +463,6 @@ export const AppProvider = ({ children }) => {
         supplementRegistration,
         confirmVolunteerAttendance,
 
-        markAttendance,
         markShiftAttendance,
         requestAttendanceAdjustment,
         decideAttendanceAdjustment,

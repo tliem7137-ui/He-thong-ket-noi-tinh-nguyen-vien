@@ -1,65 +1,29 @@
+import { applicationStatus, applicationStatusColor, applicationStatusLabel, formatDateVN, recruitmentStatus, recruitmentLabels } from '../data/participation';
 import React from 'react';
 import { useApp } from '../context/useApp';
-import { Calendar, MapPin, Users, Award, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Calendar, MapPin, Award, ShieldCheck } from 'lucide-react';
 
 export const ActivityCard = ({ activity, onSelect }) => {
   const { userRole, currentUser, registrations } = useApp();
 
-  const isVolunteer = userRole === 'volunteer';
+  const isVolunteer = ['volunteer', 'coordinator'].includes(userRole);
   const myReg = isVolunteer
-    ? registrations.find((r) => r.activityId === activity.id && r.volunteerId === currentUser?.id && r.status !== 'cancelled')
+    ? registrations.find((r) => r.activityId === activity.id && r.volunteerId === (currentUser?.userId || currentUser?.id) && applicationStatus(r.status) !== 'WITHDRAWN')
     : null;
 
-  const progressPercent = Math.min(100, Math.round((activity.volunteersRegistered / activity.volunteersNeeded) * 100));
+  const progressPercent = activity.volunteersNeeded > 0
+    ? Math.min(100, Math.round(((activity.volunteersRegistered || 0) / activity.volunteersNeeded) * 100))
+    : 0;
 
   const getStatusBadge = () => {
-    if (activity.status === 'completed') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/95 text-[#5a6b5c] border border-[#d2d2d7] shadow-xs">
-          <CheckCircle2 className="w-3 h-3 text-[#5a6b5c]" />
-          Đã Hoàn Thành
-        </span>
-      );
-    }
-    if (activity.status === 'ONGOING') {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-xs">
-          <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse"></span>
-          Đang Diễn Ra
-        </span>
-      );
-    }
-    if (activity.status === 'CLOSED' || activity.status === 'full' || activity.volunteersApproved >= activity.volunteersNeeded) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/50 shadow-xs">
-          <Users className="w-3 h-3 text-[#d49b11]" />
-          Đã Đóng / Đủ Chỗ
-        </span>
-      );
-    }
-    if (activity.status === 'DRAFT' || activity.approvalStatus === 'pending') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#fef8e6] text-[#8a6100] border border-[#eaae1a]/50 shadow-xs">
-          <AlertCircle className="w-3 h-3 text-[#d49b11]" />
-          Bản Nháp / Chờ Công Bố
-        </span>
-      );
-    }
+    const status = recruitmentStatus(activity);
+    const color = status === 'open' ? 'bg-[#e8f2ed] text-[#0d530e]' :
+      status === 'ongoing' ? 'bg-indigo-50 text-indigo-700' : 'bg-[#fef8e6] text-[#8a6100]';
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#e8f2ed]/95 text-[#0d530e] border border-[#0d530e]/20 shadow-xs">
-        <span className="w-1.5 h-1.5 rounded-full bg-[#0d530e] animate-pulse"></span>
-        Đang Mở Đăng Ký
+      <span className={'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold ' + color}>
+        {recruitmentLabels[status]}
       </span>
     );
-  };
-
-  const formattedDate = (dateStr) => {
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    } catch {
-      return dateStr;
-    }
   };
 
   return (
@@ -112,7 +76,7 @@ export const ActivityCard = ({ activity, onSelect }) => {
           <div className="space-y-1.5 text-xs text-[#445447] mb-4 bg-[#f7f9f7] p-3 rounded-xl border border-[#e8f2ed]">
             <div className="flex items-center gap-2">
               <Calendar className="w-3.5 h-3.5 text-[#0d530e] shrink-0" />
-              <span>{formattedDate(activity.startDate)} {activity.endDate && `đến ${formattedDate(activity.endDate)}`}</span>
+              <span>{formatDateVN(activity.startDate)} {activity.endDate && `đến ${formatDateVN(activity.endDate)}`}</span>
             </div>
             <div className="flex items-center gap-2">
               <MapPin className="w-3.5 h-3.5 text-[#d49b11] shrink-0" />
@@ -141,12 +105,8 @@ export const ActivityCard = ({ activity, onSelect }) => {
           {/* Action Footer */}
           <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#e8f2ed]">
             {myReg ? (
-              <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
-                myReg.status === 'approved' ? 'bg-[#e8f2ed] text-[#0d530e]' :
-                myReg.status === 'pending' ? 'bg-[#fef8e6] text-[#8a6100]' : 'bg-rose-100 text-rose-800'
-              }`}>
-                {myReg.status === 'approved' ? '✓ Đã được duyệt' :
-                 myReg.status === 'pending' ? '⏳ Chờ duyệt' : 'Đã từ chối'}
+              <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${applicationStatusColor(myReg.status)}`}>
+                {applicationStatusLabel(myReg.status)}
               </span>
             ) : (
               <span className="text-xs text-[#5a6b5c]">

@@ -4,9 +4,18 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import sql from 'mssql/msnodesqlv8.js';
 import { getPool, initDatabase, seedDatabase, writeAuditLog, createNotificationSql } from './db.js';
+import { registerExperienceRoutes } from './experienceRoutes.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const organizationPhotos = new Map([
+  ['GP-892-BNV-2021', '1542601906990-b4d3fb778b09'],
+  ['CTD-334-QD-TW', '1615461066841-6116e61058f4'],
+  ['CLB-556-HSV-DHQG', '1497633762265-9d179a990aa6'],
+  ['DK-8812-UBND-DN', '1532629345422-7515f3d16bb0']
+]);
+const fallbackOrganizationPhotos = [...organizationPhotos.values()];
+
 const AUTH_SECRET = process.env.AUTH_SECRET || 'vconnect-session-secret-2026';
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -274,7 +283,7 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.get('/api/bootstrap', async (_req, res) => {
+app.get('/api/bootstrap', async (req, res) => {
   try {
     const pool = await getPool();
 
@@ -298,12 +307,20 @@ app.get('/api/bootstrap', async (_req, res) => {
       partRes,
       fbRes,
       notifRes,
-      auditRes
+      auditRes, locationRes, settingsRes, feedbackRes, evalRes
     ] = await Promise.all([
       pool.request().query(`SELECT * FROM dbo.program_categories ORDER BY category_id`),
       pool.request().query(`SELECT * FROM dbo.skills ORDER BY skill_id`),
       pool.request().query(`SELECT * FROM dbo.roles ORDER BY role_id`),
-      pool.request().query(`SELECT * FROM dbo.organizations ORDER BY organization_id DESC`),
+      pool.request().query(`SELECT o.*, representative.full_name AS representative_name FROM dbo.organizations o
+        OUTER APPLY (
+          SELECT TOP 1 u.full_name FROM dbo.organization_members om
+          JOIN dbo.users u ON om.user_id = u.user_id
+          JOIN dbo.user_roles ur ON ur.user_id = u.user_id
+          JOIN dbo.roles r ON ur.role_id = r.role_id
+          WHERE om.organization_id = o.organization_id AND om.is_active = 1 AND r.role_code = 'ORGANIZER'
+          ORDER BY om.member_id
+        ) representative WHERE o.archived_at IS NULL ORDER BY o.organization_id DESC`),
       pool.request().query(`
         SELECT om.*, o.organization_name, o.organization_code, u.full_name, u.email, r.role_code
         FROM dbo.organization_members om
@@ -321,15 +338,21 @@ app.get('/api/bootstrap', async (_req, res) => {
         JOIN dbo.user_roles ur ON u.user_id = ur.user_id
         JOIN dbo.roles r ON ur.role_id = r.role_id
         LEFT JOIN dbo.volunteer_profiles vp ON u.user_id = vp.user_id
+        WHERE u.archived_at IS NULL
         ORDER BY u.user_id DESC
       `),
-      pool.request().query(`
+      pool.request().input('viewer', sql.Int, req.auth?.userId ?? null)
+        .input('owner', sql.Int, req.auth?.role === 'organization' ? req.auth.id : null)
+        .input('admin', sql.Bit, req.auth?.role === 'admin').query(`
         SELECT p.*, o.organization_name, o.organization_code, o.status AS org_status,
                c.category_name, c.category_code, u.full_name AS creator_name
         FROM dbo.programs p
         JOIN dbo.organizations o ON p.organization_id = o.organization_id
         JOIN dbo.program_categories c ON p.category_id = c.category_id
         JOIN dbo.users u ON p.created_by = u.user_id
+        WHERE @admin = 1 OR p.organization_id = @owner
+          OR (p.status <> 'DRAFT' AND p.archived_at IS NULL)
+          OR EXISTS (SELECT 1 FROM dbo.applications a WHERE a.program_id = p.program_id AND a.volunteer_id = @viewer)
         ORDER BY p.program_id DESC
       `),
       pool.request().query(`SELECT * FROM dbo.program_shifts ORDER BY starts_at ASC`),
@@ -406,12 +429,27 @@ app.get('/api/bootstrap', async (_req, res) => {
         JOIN dbo.users u ON pf.volunteer_id = u.user_id
         ORDER BY pf.created_at DESC
       `),
-      pool.request().query(`SELECT TOP 100 * FROM dbo.notifications ORDER BY created_at DESC`),
+      pool.request().input('recipient', sql.Int, req.auth?.userId ?? null)
+        .query(`SELECT TOP 100 * FROM dbo.notifications WHERE user_id = @recipient ORDER BY created_at DESC, notification_id DESC`),
       pool.request().query(`
         SELECT TOP 100 al.*, u.full_name AS actor_name, u.email AS actor_email
         FROM dbo.audit_logs al
         LEFT JOIN dbo.users u ON al.actor_id = u.user_id
         ORDER BY al.event_time DESC
+      `),
+      pool.request().query(`SELECT location_id AS id, name, code FROM dbo.program_locations ORDER BY location_id`),
+      pool.request().query(`SELECT approval_days AS defaultApprovalDays, registration_limit AS maxRegistrationsPerVolunteer, guidelines AS generalGuidelines FROM dbo.system_settings WHERE settings_id = 1`),
+      pool.request().input('admin', sql.Bit, req.auth?.role === 'admin').query(`
+        SELECT f.*, u.full_name, u.email FROM dbo.user_feedback f
+        JOIN dbo.users u ON u.user_id = f.user_id WHERE @admin = 1 ORDER BY f.feedback_id DESC
+      `),
+      pool.request().input('recipient', sql.Int, req.auth?.userId ?? null).query(`
+        SELECT e.*, a.volunteer_id, a.program_id, p.program_name, p.organization_id, o.organization_name
+        FROM dbo.volunteer_evaluations e JOIN dbo.applications a ON a.application_id = e.application_id
+        JOIN dbo.programs p ON p.program_id = a.program_id JOIN dbo.organizations o ON o.organization_id = p.organization_id
+        WHERE a.volunteer_id = @recipient OR EXISTS (
+          SELECT 1 FROM dbo.organization_members om WHERE om.organization_id = p.organization_id AND om.user_id = @recipient AND om.is_active = 1
+        ) ORDER BY e.created_at DESC
       `)
     ]);
 
@@ -437,9 +475,7 @@ app.get('/api/bootstrap', async (_req, res) => {
       isActive: s.is_active
     }));
 
-    const citySet = new Set(['Hà Nội', 'TP. Hồ Chí Minh', 'Đà Nẵng', 'Bà Rịa - Vũng Tàu', 'Cần Thơ', 'Thừa Thiên Huế']);
-    progRes.recordset.forEach((p) => { if (p.city) citySet.add(p.city); });
-    const locations = Array.from(citySet).map((name, idx) => ({ id: idx + 1, name }));
+    const locations = locationRes.recordset;
 
     const organizations = orgRes.recordset.map((o) => ({
       id: o.organization_id,
@@ -449,9 +485,12 @@ app.get('/api/bootstrap', async (_req, res) => {
       description: o.description,
       email: o.contact_email,
       phone: o.contact_phone,
-      address: 'Việt Nam',
+      address: o.address || '',
+      website: o.website || '',
+      representative: o.representative || o.representative_name || '',
+      rejectedReason: o.reject_reason,
       type: 'Đơn vị Tổ chức',
-      logo: 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?w=150&auto=format&fit=crop&q=80',
+      logo: 'https://images.unsplash.com/photo-' + (organizationPhotos.get(o.organization_code) || fallbackOrganizationPhotos[o.organization_id % fallbackOrganizationPhotos.length]) + '?w=150&auto=format&fit=crop&q=80',
       status: o.status, // PENDING | ACTIVE | SUSPENDED
       createdAt: o.created_at,
       members: memRes.recordset.filter((m) => m.organization_id === o.organization_id)
@@ -513,6 +552,7 @@ app.get('/api/bootstrap', async (_req, res) => {
         categoryId: p.category_id,
         categoryName: p.category_name,
         locationName: p.city,
+        locationId: locations.find((location) => location.name === p.city)?.id,
         specificAddress: p.location,
         startDate: p.starts_at,
         endDate: p.ends_at,
@@ -522,14 +562,21 @@ app.get('/api/bootstrap', async (_req, res) => {
         volunteersApproved: progApps.filter((a) => a.status === 'APPROVED').length,
         minHours: Number(p.min_hours),
         hoursEarned: Number(totalShiftHours.toFixed(2)) || Number(p.min_hours),
-        status: p.status, // DRAFT | OPEN | CLOSED | ONGOING | COMPLETED | CANCELLED
+        status: p.status,
+        approvalStatus: ({ PENDING: 'pending', NEEDS_EDIT: 'need_edit', APPROVED: 'approved', REJECTED: 'rejected' })[p.approval_status] || (p.status === 'DRAFT' ? 'pending' : 'approved'),
+        editReason: p.approval_status === 'NEEDS_EDIT' ? p.approval_reason : null,
+        rejectReason: p.approval_status === 'REJECTED' ? p.approval_reason : null,
+        archived: Boolean(p.archived_at),
+        benefits: p.benefits,
+        banner: p.banner,
         shifts: progShifts,
         requirementsList: progReqs,
-        requirements: progReqs.map((r) => `${r.skill_name} (Mức ${r.minimum_level}+${r.is_required ? ', Bắt buộc' : ', Ưu tiên'})`).join('; '),
+        requirements: p.requirements_text || progReqs.map((r) => `${r.skill_name} (Mức ${r.minimum_level}+${r.is_required ? ', Bắt buộc' : ', Ưu tiên'})`).join('; '),
         statusHistory: progHist,
         createdBy: p.created_by,
         creatorName: p.creator_name,
-        createdAt: p.created_at
+        createdAt: p.created_at,
+        updatedAt: p.updated_at
       };
     });
 
@@ -564,13 +611,17 @@ app.get('/api/bootstrap', async (_req, res) => {
         status: a.status, // PENDING | NEEDS_INFO | APPROVED | REJECTED | WITHDRAWN
         registeredDate: a.created_at,
         withdrawnAt: a.withdrawn_at,
+        confirmedByVolunteer: Boolean(a.attendance_confirmed_at),
+        attendanceStatus: myAtts.some((att) => att.status === 'PRESENT') ? 'present' : myAtts.length ? 'absent' : 'not_yet',
+        ratedByOrg: evalRes.recordset.some((evaluation) => evaluation.application_id === a.application_id),
         reviews: myReviews,
         orgRejectReason: myReviews[0]?.reason || null,
         attachments: myAttachments,
         attendanceRecords: myAtts,
         hoursConfirmed: Number((confirmedMins / 60).toFixed(2)),
         participation: myPart,
-        certificateCode: myPart?.confirmation_code || null,
+        certificateCode: myPart?.result === 'COMPLETED' ? myPart.confirmation_code : null,
+        certificateIssuedAt: myPart?.confirmed_at || null,
         ratedByVolunteer: fbRes.recordset.some((f) => f.program_id === a.program_id && f.volunteer_id === a.volunteer_id)
       };
     });
@@ -612,6 +663,17 @@ app.get('/api/bootstrap', async (_req, res) => {
           read: Boolean(n.is_read),
           createdAt: n.created_at,
           readAt: n.read_at
+        })),
+        feedbacks: feedbackRes.recordset.map((f) => ({
+          id: f.feedback_id, targetType: f.target_type, title: f.title, content: f.content,
+          volunteerName: f.full_name, volunteerEmail: f.email, createdAt: f.created_at,
+          status: f.resolved_at ? 'resolved' : 'pending', resolvedAt: f.resolved_at, adminNote: f.admin_note
+        })),
+        settings: settingsRes.recordset[0] || null,
+        volunteerEvaluations: evalRes.recordset.map((e) => ({
+          id: e.application_id, volunteerId: e.volunteer_id, activityId: e.program_id,
+          activityTitle: e.program_name, organizationName: e.organization_name, rating: e.rating,
+          feedback: e.feedback, createdAt: e.created_at
         })),
         auditLogs: auditRes.recordset
       }
@@ -795,13 +857,14 @@ app.post('/api/auth/verify-otp', async (req, res) => {
 });
 
 app.post('/api/auth/change-password', requireAuth, async (req, res) => {
-  const { currentPassword, newPassword } = req.body || {};
+  const { currentPassword, oldPassword, newPassword } = req.body || {};
+  const existingPassword = currentPassword ?? oldPassword;
   if (!newPassword || String(newPassword).length < 6) {
     return res.status(400).json({ success: false, error: 'Mật khẩu mới phải có ít nhất 6 ký tự!' });
   }
   const pool = await getPool();
   const uRes = await pool.request().input('uid', sql.Int, req.auth.userId).query(`SELECT password_hash FROM dbo.users WHERE user_id = @uid`);
-  if (!uRes.recordset[0] || !(await bcrypt.compare(currentPassword || '', uRes.recordset[0].password_hash))) {
+  if (!uRes.recordset[0] || !(await bcrypt.compare(existingPassword || '', uRes.recordset[0].password_hash))) {
     return res.status(400).json({ success: false, error: 'Mật khẩu hiện tại không đúng!' });
   }
   const newHash = await bcrypt.hash(String(newPassword), 10);
@@ -1079,8 +1142,16 @@ app.post('/api/organization-members/:id/respond', requireAuth, async (req, res) 
 // ==========================================
 // 4. PROGRAMS & SHIFTS (Quy trình 3)
 // ==========================================
+const notifyProgramReviewers = (tx, programId, title) => tx.request()
+  .input('program', sql.Int, programId).input('title', sql.NVarChar(255), title).query(`
+    INSERT INTO dbo.notifications (user_id, program_id, notification_type, title, message)
+    SELECT u.user_id, @program, 'SYSTEM', N'Chương trình chờ duyệt', @title
+    FROM dbo.users u JOIN dbo.user_roles ur ON ur.user_id = u.user_id
+    JOIN dbo.roles r ON r.role_id = ur.role_id WHERE r.role_code = 'ADMIN' AND u.status = 'ACTIVE'
+  `);
+
 app.post('/api/activities', requireRole('organization'), async (req, res) => {
-  const { title, description, categoryId, locationName, specificAddress, startDate, endDate, registrationDeadline, volunteersNeeded, minHours, shifts = [], skillRequirements = [], publishNow = true } = req.body;
+  const { title, description, categoryId, locationName, specificAddress, startDate, endDate, registrationDeadline, volunteersNeeded, minHours, shifts = [], skillRequirements = [], requirements, benefits, banner } = req.body;
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
@@ -1088,13 +1159,19 @@ app.post('/api/activities', requireRole('organization'), async (req, res) => {
     const startDt = new Date(startDate);
     const endDt = new Date(endDate);
     const deadlineDt = registrationDeadline ? new Date(registrationDeadline) : new Date(startDt.getTime() - 24 * 3600 * 1000);
-    if (!(endDt > startDt) || !(deadlineDt < startDt)) {
+    if (!(endDt > startDt) || !(deadlineDt < startDt) || !(deadlineDt > new Date())) {
       await tx.rollback();
-      return res.status(400).json({ success: false, error: 'Thời gian kết thúc phải sau bắt đầu và hạn đăng ký phải trước ngày bắt đầu!' });
+      return res.status(400).json({ success: false, error: 'Thời gian kết thúc phải sau bắt đầu, và hạn đăng ký phải nằm trong tương lai trước giờ bắt đầu.' });
     }
 
-    const status = publishNow ? 'OPEN' : 'DRAFT';
-    const progCode = `PRG-${Date.now()}`;
+    const status = 'DRAFT';
+    const org = await tx.request().input('org', sql.Int, req.auth.id)
+      .query("SELECT 1 AS active FROM dbo.organizations WHERE organization_id = @org AND status = 'ACTIVE' AND archived_at IS NULL");
+    if (!org.recordset.length) {
+      await tx.rollback();
+      return res.status(403).json({ success: false, error: 'Tổ chức cần được xác minh để tạo chương trình.' });
+    }
+    const progCode = 'PRG-' + crypto.randomUUID();
     const pRes = await new sql.Request(tx)
       .input('code', sql.VarChar(50), progCode)
       .input('name', sql.NVarChar(255), title)
@@ -1110,10 +1187,13 @@ app.post('/api/activities', requireRole('organization'), async (req, res) => {
       .input('min_h', sql.Decimal(7, 2), Number(minHours) || 2.0)
       .input('status', sql.VarChar(20), status)
       .input('created_by', sql.Int, req.auth.userId)
+      .input('requirements', sql.NVarChar(1000), requirements || null)
+      .input('benefits', sql.NVarChar(1000), benefits || null)
+      .input('banner', sql.NVarChar(2048), banner || null)
       .query(`
-        INSERT INTO dbo.programs (program_code, program_name, description, organization_id, category_id, location, city, starts_at, ends_at, registration_deadline, capacity, min_hours, status, created_by)
+        INSERT INTO dbo.programs (program_code, program_name, description, organization_id, category_id, location, city, starts_at, ends_at, registration_deadline, capacity, min_hours, status, created_by, approval_status, requirements_text, benefits, banner)
         OUTPUT INSERTED.program_id
-        VALUES (@code, @name, @desc, @org_id, @cat_id, @loc, @city, @starts_at, @ends_at, @deadline, @cap, @min_h, @status, @created_by)
+        VALUES (@code, @name, @desc, @org_id, @cat_id, @loc, @city, @starts_at, @ends_at, @deadline, @cap, @min_h, @status, @created_by, 'PENDING', @requirements, @benefits, @banner)
       `);
     const programId = pRes.recordset[0].program_id;
 
@@ -1147,10 +1227,11 @@ app.post('/api/activities', requireRole('organization'), async (req, res) => {
     await new sql.Request(tx)
       .input('prog_id', sql.Int, programId)
       .input('new_status', sql.VarChar(20), status)
-      .input('event_type', sql.VarChar(50), publishNow ? 'PUBLISH' : 'CREATE')
+      .input('event_type', sql.VarChar(50), 'CREATE')
       .input('actor_id', sql.Int, req.auth.userId)
       .query(`INSERT INTO dbo.program_status_history (program_id, old_status, new_status, event_type, actor_id) VALUES (@prog_id, NULL, @new_status, @event_type, @actor_id)`);
 
+    await notifyProgramReviewers(tx, programId, title);
     await writeAuditLog(tx, { actorId: req.auth.userId, action: 'CREATE_PROGRAM', resourceType: 'PROGRAM', resourceId: programId, result: 'SUCCESS' });
     await tx.commit();
     res.status(201).json({ success: true, programId });
@@ -1160,14 +1241,127 @@ app.post('/api/activities', requireRole('organization'), async (req, res) => {
   }
 });
 
+app.put('/api/activities/:id', requireRole('organization'), async (req, res) => {
+  const { title, description, categoryId, locationName, specificAddress, startDate, endDate,
+    registrationDeadline, volunteersNeeded, minHours, requirements, benefits, banner } = req.body;
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  const deadline = registrationDeadline ? new Date(registrationDeadline) : new Date(start.getTime() - 86400000);
+  if (!title?.trim() || !description?.trim() || !locationName?.trim() || !specificAddress?.trim() ||
+      !(end > start) || !(deadline < start) || !Number.isInteger(Number(volunteersNeeded)) ||
+      Number(volunteersNeeded) < 1 || !(Number(minHours) > 0)) {
+    return res.status(400).json({ success: false, error: 'Vui lòng kiểm tra thông tin, lịch và chỉ tiêu chương trình.' });
+  }
+  const programId = Number(req.params.id);
+  const pool = await getPool();
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const result = await tx.request().input('pid', sql.Int, programId).input('org', sql.Int, req.auth.id)
+      .query(`SELECT * FROM dbo.programs WITH (UPDLOCK, HOLDLOCK)
+        WHERE program_id = @pid AND organization_id = @org AND archived_at IS NULL`);
+    const program = result.recordset[0];
+    if (!program || !['DRAFT', 'OPEN', 'CLOSED'].includes(program.status) || (program.status === 'DRAFT' && deadline <= new Date())) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Hãy kiểm tra trạng thái và hạn đăng ký trước khi chỉnh sửa chương trình.' });
+    }
+    const data = await tx.request().input('pid', sql.Int, programId).query(`
+      SELECT COUNT(*) AS approved FROM dbo.applications WHERE program_id = @pid AND status = 'APPROVED';
+      SELECT shift_id, starts_at, ends_at FROM dbo.program_shifts WHERE program_id = @pid;
+    `);
+    if (Number(volunteersNeeded) < data.recordsets[0][0].approved) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Chỉ tiêu không thể nhỏ hơn số tình nguyện viên đã duyệt.' });
+    }
+    const shifts = data.recordsets[1];
+    const isDefaultShift = shifts.length === 1 && +shifts[0].starts_at === +program.starts_at && +shifts[0].ends_at === +program.ends_at;
+    if (!isDefaultShift && shifts.some((shift) => shift.starts_at < start || shift.ends_at > end)) {
+      await tx.rollback();
+      return res.status(400).json({ success: false, error: 'Thời gian chương trình phải bao gồm các ca đã thiết lập.' });
+    }
+    await tx.request().input('pid', sql.Int, programId).input('title', sql.NVarChar(255), title.trim())
+      .input('description', sql.NVarChar(sql.MAX), description.trim()).input('category', sql.Int, Number(categoryId))
+      .input('location', sql.NVarChar(255), specificAddress.trim()).input('city', sql.NVarChar(100), locationName.trim())
+      .input('start', sql.DateTime2, start).input('end', sql.DateTime2, end).input('deadline', sql.DateTime2, deadline)
+      .input('capacity', sql.Int, Number(volunteersNeeded)).input('hours', sql.Decimal(7, 2), Number(minHours))
+      .input('requirements', sql.NVarChar(1000), requirements || null).input('benefits', sql.NVarChar(1000), benefits || null)
+      .input('banner', sql.NVarChar(2048), banner || null).query(`
+        UPDATE dbo.programs SET program_name = @title, description = @description, category_id = @category,
+          location = @location, city = @city, starts_at = @start, ends_at = @end, registration_deadline = @deadline,
+          capacity = @capacity, min_hours = @hours, requirements_text = @requirements, benefits = @benefits, banner = @banner,
+          approval_status = CASE WHEN status = 'DRAFT' THEN 'PENDING' ELSE approval_status END,
+          approval_reason = NULL, updated_at = SYSUTCDATETIME() WHERE program_id = @pid
+      `);
+    if (isDefaultShift) {
+      await tx.request().input('shift', sql.Int, shifts[0].shift_id).input('start', sql.DateTime2, start)
+        .input('end', sql.DateTime2, end).input('location', sql.NVarChar(255), specificAddress.trim())
+        .query('UPDATE dbo.program_shifts SET starts_at = @start, ends_at = @end, location_note = @location WHERE shift_id = @shift');
+    }
+    if (program.status === 'DRAFT' && ['NEEDS_EDIT', 'REJECTED'].includes(program.approval_status)) {
+      await notifyProgramReviewers(tx, programId, title.trim());
+    }
+    await tx.commit();
+    return res.json({ success: true, programId, pendingApproval: program.status === 'DRAFT' });
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+});
+
+const decideProgramReview = (decision) => async (req, res) => {
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  const approved = decision === 'APPROVED';
+  if (!approved && (!reason || reason.length > 500)) {
+    return res.status(400).json({ success: false, error: 'Vui lòng nhập lý do (tối đa 500 ký tự).' });
+  }
+  const pool = await getPool();
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const programId = Number(req.params.id);
+    const result = await tx.request().input('pid', sql.Int, programId).input('approved', sql.Bit, approved)
+      .input('decision', sql.VarChar(20), decision).input('reason', sql.NVarChar(500), reason || null)
+      .query(`UPDATE dbo.programs SET approval_status = @decision, approval_reason = @reason,
+        status = CASE WHEN @approved = 1 THEN 'OPEN' ELSE 'DRAFT' END, updated_at = SYSUTCDATETIME()
+        OUTPUT INSERTED.created_by, INSERTED.program_name
+        WHERE program_id = @pid AND status = 'DRAFT' AND archived_at IS NULL
+          AND COALESCE(approval_status, 'PENDING') = 'PENDING'
+          AND (@approved = 0 OR registration_deadline > SYSUTCDATETIME())`);
+    const program = result.recordset[0];
+    if (!program) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Chương trình không còn chờ duyệt hoặc đã quá hạn đăng ký.' });
+    }
+    if (approved) {
+      await tx.request().input('pid', sql.Int, programId).input('actor', sql.Int, req.auth.userId)
+        .query(`INSERT INTO dbo.program_status_history (program_id, old_status, new_status, event_type, actor_id)
+          VALUES (@pid, 'DRAFT', 'OPEN', 'PUBLISH', @actor)`);
+    }
+    const title = { APPROVED: 'Chương trình đã được duyệt', REJECTED: 'Chương trình bị từ chối', NEEDS_EDIT: 'Chương trình cần chỉnh sửa' }[decision];
+    await createNotificationSql(tx, {
+      userId: program.created_by, programId, title, message: reason || program.program_name
+    });
+    await writeAuditLog(tx, { actorId: req.auth.userId, action: 'PROGRAM_REVIEW_' + decision, resourceType: 'PROGRAM', resourceId: programId, reason: reason || null });
+    await tx.commit();
+    return res.json({ success: true });
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+};
+
+app.post('/api/activities/:id/approve', requireRole('admin'), decideProgramReview('APPROVED'));
+app.post('/api/activities/:id/reject', requireRole('admin'), decideProgramReview('REJECTED'));
+app.post('/api/activities/:id/request-edit', requireRole('admin'), decideProgramReview('NEEDS_EDIT'));
+
 // Chuyển trạng thái chương trình: PUBLISH (DRAFT->OPEN), CLOSE (OPEN->CLOSED), START (OPEN/CLOSED->ONGOING), COMPLETE (ONGOING->COMPLETED), CANCEL
-const transitionProgram = async (req, res, { toStatus, eventType, reason = null }) => {
+const transitionProgram = async (req, res, { toStatus, eventType, reason = null, archive = false }) => {
   const progId = Number(req.params.id);
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    const pRes = await new sql.Request(tx).input('pid', sql.Int, progId).query(`SELECT * FROM dbo.programs WHERE program_id = @pid`);
+    const pRes = await new sql.Request(tx).input('pid', sql.Int, progId).query(`SELECT * FROM dbo.programs WITH (UPDLOCK, HOLDLOCK) WHERE program_id = @pid AND archived_at IS NULL`);
     const prog = pRes.recordset[0];
     if (!prog) {
       await tx.rollback();
@@ -1178,7 +1372,39 @@ const transitionProgram = async (req, res, { toStatus, eventType, reason = null 
       return res.status(403).json({ success: false, error: 'Bạn không thuộc tổ chức sở hữu chương trình này!' });
     }
 
+    if (eventType === 'TOGGLE') {
+      toStatus = prog.status === 'OPEN' ? 'CLOSED' : 'OPEN';
+      eventType = prog.status === 'OPEN' ? 'CLOSE' : 'PUBLISH';
+    }
+    const approval = prog.approval_status || (prog.status === 'DRAFT' ? 'PENDING' : 'APPROVED');
+    const allowed = {
+      PUBLISH: approval === 'APPROVED' && ['DRAFT', 'CLOSED'].includes(prog.status) && Date.now() < new Date(prog.registration_deadline).getTime(),
+      CLOSE: prog.status === 'OPEN',
+      START: ['OPEN', 'CLOSED'].includes(prog.status),
+      COMPLETE: prog.status === 'ONGOING',
+      CANCEL: !['COMPLETED', 'CANCELLED'].includes(prog.status)
+    };
+    if (archive && !allowed.CANCEL) {
+      await tx.request().input('pid', sql.Int, progId).query('UPDATE dbo.programs SET archived_at = SYSUTCDATETIME() WHERE program_id = @pid');
+      await tx.commit();
+      return res.json({ success: true, status: prog.status });
+    }
+    if (!allowed[eventType]) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Trạng thái hoặc thời hạn của chương trình không cho phép thao tác này.' });
+    }
+
     if (toStatus === 'COMPLETED') {
+      const pending = await tx.request().input('pid', sql.Int, progId).query(`
+        SELECT TOP 1 1 AS pending FROM dbo.attendance_records ar WHERE ar.program_id = @pid AND (
+          EXISTS (SELECT 1 FROM dbo.hour_confirmations hc WHERE hc.attendance_id = ar.attendance_id AND hc.status = 'PENDING')
+          OR EXISTS (SELECT 1 FROM dbo.attendance_adjustments ad WHERE ad.attendance_id = ar.attendance_id AND ad.status = 'PENDING')
+        )
+      `);
+      if (pending.recordset.length) {
+        await tx.rollback();
+        return res.status(409).json({ success: false, error: 'Hãy xử lý các giờ công và đề xuất điều chỉnh đang chờ trước khi tổng kết.' });
+      }
       // Tổng kết participation_records cho mọi đơn APPROVED (Mục 2.2.6)
       const appsRes = await new sql.Request(tx).input('pid', sql.Int, progId)
         .query(`SELECT application_id, volunteer_id FROM dbo.applications WHERE program_id = @pid AND status = 'APPROVED'`);
@@ -1213,8 +1439,16 @@ const transitionProgram = async (req, res, { toStatus, eventType, reason = null 
       }
     }
 
-    await new sql.Request(tx).input('pid', sql.Int, progId).input('st', sql.VarChar(20), toStatus)
-      .query(`UPDATE dbo.programs SET status = @st, updated_at = SYSUTCDATETIME() WHERE program_id = @pid`);
+    await tx.request().input('pid', sql.Int, progId).input('st', sql.VarChar(20), toStatus).input('archive', sql.Bit, archive)
+      .query(`UPDATE dbo.programs SET status = @st, updated_at = SYSUTCDATETIME(),
+        archived_at = CASE WHEN @archive = 1 THEN SYSUTCDATETIME() ELSE archived_at END WHERE program_id = @pid`);
+    if (toStatus === 'CANCELLED') {
+      await tx.request().input('pid', sql.Int, progId)
+        .input('message', sql.NVarChar(1000), prog.program_name + ': ' + (reason || 'Chương trình đã bị hủy.'))
+        .query(`INSERT INTO dbo.notifications (user_id, program_id, application_id, notification_type, title, message)
+          SELECT volunteer_id, program_id, application_id, 'SCHEDULE', N'Chương trình bị hủy', @message
+          FROM dbo.applications WHERE program_id = @pid AND status IN ('PENDING', 'NEEDS_INFO', 'APPROVED')`);
+    }
 
     await new sql.Request(tx)
       .input('pid', sql.Int, progId).input('old_st', sql.VarChar(20), prog.status)
@@ -1232,16 +1466,13 @@ const transitionProgram = async (req, res, { toStatus, eventType, reason = null 
 };
 
 app.post('/api/activities/:id/publish', requireRole('organization'), (req, res) => transitionProgram(req, res, { toStatus: 'OPEN', eventType: 'PUBLISH' }));
-app.post('/api/activities/:id/toggle-recruiting', requireRole('organization'), async (req, res) => {
-  const pool = await getPool();
-  const r = await pool.request().input('pid', sql.Int, Number(req.params.id)).query(`SELECT status FROM dbo.programs WHERE program_id = @pid`);
-  const cur = r.recordset[0]?.status;
-  if (cur === 'OPEN') return transitionProgram(req, res, { toStatus: 'CLOSED', eventType: 'CLOSE' });
-  return transitionProgram(req, res, { toStatus: 'OPEN', eventType: 'PUBLISH' });
-});
+app.post('/api/activities/:id/toggle-recruiting', requireRole('organization'), (req, res) => transitionProgram(req, res, { eventType: 'TOGGLE' }));
 app.post('/api/activities/:id/start', requireRole('organization'), (req, res) => transitionProgram(req, res, { toStatus: 'ONGOING', eventType: 'START' }));
 app.post('/api/activities/:id/complete', requireRole('organization', 'admin'), (req, res) => transitionProgram(req, res, { toStatus: 'COMPLETED', eventType: 'COMPLETE' }));
 app.post('/api/activities/:id/cancel', requireRole('organization', 'admin'), (req, res) => transitionProgram(req, res, { toStatus: 'CANCELLED', eventType: 'CANCEL', reason: req.body?.reason || 'Hủy bởi tổ chức' }));
+
+app.delete('/api/activities/:id', requireRole('admin'), (req, res) =>
+  transitionProgram(req, res, { toStatus: 'CANCELLED', eventType: 'CANCEL', reason: 'Quản trị viên gỡ chương trình', archive: true }));
 
 // ==========================================
 // 5. APPLICATIONS & REVIEWS (Quy trình 4 & 5)
@@ -1254,33 +1485,60 @@ app.post('/api/registrations', requireRole('volunteer', 'coordinator'), async (r
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    const pRes = await new sql.Request(tx).input('pid', sql.Int, progId).query(`SELECT * FROM dbo.programs WHERE program_id = @pid`);
+    const pRes = await tx.request().input('pid', sql.Int, progId)
+      .query('SELECT * FROM dbo.programs WITH (UPDLOCK, HOLDLOCK) WHERE program_id = @pid AND archived_at IS NULL');
     const prog = pRes.recordset[0];
     if (!prog || prog.status !== 'OPEN') {
       await tx.rollback();
       return res.status(400).json({ success: false, error: 'Chương trình hiện không ở trạng thái mở đăng ký!' });
     }
-    if (new Date() > new Date(prog.registration_deadline)) {
+    if (Date.now() >= new Date(prog.registration_deadline).getTime()) {
       await tx.rollback();
       return res.status(400).json({ success: false, error: 'Đã quá hạn đăng ký của chương trình!' });
     }
 
-    const exRes = await new sql.Request(tx).input('pid', sql.Int, progId).input('vid', sql.Int, volId)
-      .query(`SELECT * FROM dbo.applications WHERE program_id = @pid AND volunteer_id = @vid`);
+    const capacity = await tx.request().input('pid', sql.Int, progId)
+      .query("SELECT COUNT(*) AS approved FROM dbo.applications WHERE program_id = @pid AND status = 'APPROVED'");
+    if (capacity.recordset[0].approved >= prog.capacity) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Chương trình đã đủ chỉ tiêu.' });
+    }
+    const account = await tx.request().input('uid', sql.Int, volId).query(`
+      SELECT u.status, CASE WHEN v.user_id IS NULL THEN 0 ELSE 1 END AS has_profile
+      FROM dbo.users u WITH (UPDLOCK, HOLDLOCK) LEFT JOIN dbo.volunteer_profiles v ON u.user_id = v.user_id
+      WHERE u.user_id = @uid
+    `);
+    if (account.recordset[0]?.status !== 'ACTIVE' || !account.recordset[0].has_profile) {
+      await tx.rollback();
+      return res.status(403).json({ success: false, error: 'Tài khoản cần hoạt động và có hồ sơ tình nguyện viên để đăng ký.' });
+    }
+    const quota = await tx.request().input('pid', sql.Int, progId).input('vid', sql.Int, volId).query(`
+      SELECT 1 AS limit_reached WHERE COALESCE((SELECT registration_limit FROM dbo.system_settings WHERE settings_id = 1), 5) <= (
+        SELECT COUNT(*) FROM dbo.applications a JOIN dbo.programs p ON a.program_id = p.program_id
+        WHERE a.volunteer_id = @vid AND a.program_id <> @pid AND a.status IN ('PENDING', 'NEEDS_INFO', 'APPROVED')
+          AND p.status IN ('OPEN', 'CLOSED', 'ONGOING') AND p.archived_at IS NULL
+      )
+    `);
+    if (quota.recordset.length) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Bạn đã đạt giới hạn số chương trình đang đăng ký.' });
+    }
+    const exRes = await tx.request().input('pid', sql.Int, progId).input('vid', sql.Int, volId)
+      .query('SELECT * FROM dbo.applications WHERE program_id = @pid AND volunteer_id = @vid');
     const existing = exRes.recordset[0];
 
     let appId;
     if (existing) {
       if (existing.status === 'WITHDRAWN') {
         await new sql.Request(tx).input('aid', sql.Int, existing.application_id).input('mot', sql.NVarChar(1000), message || existing.motivation)
-          .query(`UPDATE dbo.applications SET status = 'PENDING', motivation = @mot, withdrawn_at = NULL, updated_at = SYSUTCDATETIME() WHERE application_id = @aid`);
+          .query(`UPDATE dbo.applications SET status = 'PENDING', motivation = @mot, withdrawn_at = NULL, attendance_confirmed_at = NULL, updated_at = SYSUTCDATETIME() WHERE application_id = @aid`);
         appId = existing.application_id;
       } else {
         await tx.rollback();
         return res.status(400).json({ success: false, error: 'Bạn đã có đơn đăng ký cho chương trình này rồi!' });
       }
     } else {
-      const code = `APP-${Date.now()}`;
+      const code = 'APP-' + crypto.randomUUID();
       const ins = await new sql.Request(tx)
         .input('code', sql.VarChar(50), code).input('pid', sql.Int, progId)
         .input('vid', sql.Int, volId).input('mot', sql.NVarChar(1000), message || 'Mong muốn tham gia đóng góp cho cộng đồng.')
@@ -1307,32 +1565,51 @@ app.post('/api/registrations', requireRole('volunteer', 'coordinator'), async (r
 
 // TNV bổ sung thông tin khi NEEDS_INFO (TNV10)
 app.post('/api/registrations/:id/supplement', requireRole('volunteer', 'coordinator'), async (req, res) => {
-  const { motivation } = req.body;
+  const motivation = typeof req.body?.motivation === 'string' ? req.body.motivation.trim() : '';
+  if (!motivation || motivation.length > 1000) {
+    return res.status(400).json({ success: false, error: 'Vui lòng nhập nội dung bổ sung, tối đa 1.000 ký tự.' });
+  }
   const appId = Number(req.params.id);
+  if (!Number.isInteger(appId) || appId <= 0 || appId > 2147483647) {
+    return res.status(400).json({ success: false, error: 'Mã đơn đăng ký không hợp lệ.' });
+  }
   const pool = await getPool();
-  await pool.request()
+  const result = await pool.request()
     .input('aid', sql.Int, appId).input('vid', sql.Int, req.auth.userId).input('mot', sql.NVarChar(1000), motivation)
     .query(`UPDATE dbo.applications SET motivation = @mot, status = 'PENDING', updated_at = SYSUTCDATETIME() WHERE application_id = @aid AND volunteer_id = @vid AND status = 'NEEDS_INFO'`);
+  if (!result.rowsAffected[0]) {
+    return res.status(409).json({ success: false, error: 'Đơn đăng ký không còn ở trạng thái cần bổ sung thông tin.' });
+  }
   res.json({ success: true });
 });
 
-// TNV rút đơn (WITHDRAWN) (TNV08)
+app.post('/api/registrations/:id/confirm-attendance', requireRole('volunteer', 'coordinator'), async (req, res) => {
+  const pool = await getPool();
+  const result = await pool.request().input('aid', sql.Int, Number(req.params.id)).input('uid', sql.Int, req.auth.userId)
+    .query(`UPDATE a SET attendance_confirmed_at = COALESCE(attendance_confirmed_at, SYSUTCDATETIME())
+      FROM dbo.applications a JOIN dbo.programs p ON a.program_id = p.program_id
+      WHERE a.application_id = @aid AND a.volunteer_id = @uid AND a.status = 'APPROVED'
+        AND p.status IN ('OPEN', 'CLOSED') AND p.starts_at > SYSUTCDATETIME() AND p.archived_at IS NULL`);
+  if (!result.rowsAffected[0]) return res.status(409).json({ success: false, error: 'Đơn chưa được duyệt hoặc đã qua thời gian xác nhận.' });
+  return res.json({ success: true });
+});
+
 app.post('/api/registrations/:id/cancel', requireRole('volunteer', 'coordinator', 'admin'), async (req, res) => {
   const appId = Number(req.params.id);
   const pool = await getPool();
-  const r = await pool.request().input('aid', sql.Int, appId).query(`SELECT a.*, p.starts_at FROM dbo.applications a JOIN dbo.programs p ON a.program_id = p.program_id WHERE a.application_id = @aid`);
-  const appRow = r.recordset[0];
-  if (!appRow) return res.status(404).json({ success: false, error: 'Không tìm thấy đơn' });
-  if (req.auth.role !== 'admin' && appRow.volunteer_id !== req.auth.userId) {
-    return res.status(403).json({ success: false, error: 'Không có quyền rút đơn của người khác!' });
-  }
-  await pool.request().input('aid', sql.Int, appId)
-    .query(`UPDATE dbo.applications SET status = 'WITHDRAWN', withdrawn_at = SYSUTCDATETIME(), updated_at = SYSUTCDATETIME() WHERE application_id = @aid`);
+  const result = await pool.request().input('aid', sql.Int, appId)
+    .input('uid', sql.Int, req.auth.userId).input('admin', sql.Bit, req.auth.role === 'admin')
+    .query(`UPDATE a SET status = 'WITHDRAWN', withdrawn_at = SYSUTCDATETIME(), updated_at = SYSUTCDATETIME()
+      FROM dbo.applications a JOIN dbo.programs p ON a.program_id = p.program_id
+      WHERE a.application_id = @aid AND (@admin = 1 OR a.volunteer_id = @uid)
+        AND a.status IN ('PENDING', 'NEEDS_INFO', 'APPROVED')
+        AND p.status IN ('OPEN', 'CLOSED') AND p.starts_at > SYSUTCDATETIME() AND p.archived_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM dbo.attendance_records ar WHERE ar.application_id = a.application_id AND ar.status = 'PRESENT')`);
+  if (!result.rowsAffected[0]) return res.status(409).json({ success: false, error: 'Đơn đăng ký hiện không thể rút.' });
   await writeAuditLog(pool, { actorId: req.auth.userId, action: 'WITHDRAW_APPLICATION', resourceType: 'APPLICATION', resourceId: appId, result: 'SUCCESS' });
-  res.json({ success: true });
+  return res.json({ success: true });
 });
 
-// Tổ chức duyệt đơn (với khóa giao dịch UPDLOCK kiểm tra capacity - Mục 2.2.4)
 app.post('/api/registrations/:id/approve', requireRole('organization'), async (req, res) => {
   const appId = Number(req.params.id);
   const pool = await getPool();
@@ -1340,7 +1617,7 @@ app.post('/api/registrations/:id/approve', requireRole('organization'), async (r
   await tx.begin();
   try {
     const aRes = await new sql.Request(tx).input('aid', sql.Int, appId).query(`
-      SELECT a.*, p.organization_id, p.capacity, p.program_name
+      SELECT a.*, p.organization_id, p.capacity, p.program_name, p.status AS program_status
       FROM dbo.applications a
       JOIN dbo.programs p WITH (UPDLOCK, HOLDLOCK) ON a.program_id = p.program_id
       WHERE a.application_id = @aid
@@ -1350,6 +1627,15 @@ app.post('/api/registrations/:id/approve', requireRole('organization'), async (r
     if (appRow.organization_id !== req.auth.id) { await tx.rollback(); return res.status(403).json({ success: false, error: 'Không thuộc tổ chức của bạn!' }); }
     if (appRow.volunteer_id === req.auth.userId) { await tx.rollback(); return res.status(400).json({ success: false, error: 'Không được tự duyệt đơn của mình!' }); }
 
+    if (appRow.status === 'APPROVED') {
+      await tx.commit();
+      return res.json({ success: true });
+    }
+    if (!['PENDING', 'NEEDS_INFO'].includes(appRow.status) || !['OPEN', 'CLOSED', 'ONGOING'].includes(appRow.program_status)) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Đơn đăng ký hoặc chương trình không còn nhận xét duyệt.' });
+    }
+
     const cntRes = await new sql.Request(tx).input('pid', sql.Int, appRow.program_id)
       .query(`SELECT COUNT(*) AS approved_cnt FROM dbo.applications WHERE program_id = @pid AND status = 'APPROVED'`);
     if (cntRes.recordset[0].approved_cnt >= appRow.capacity) {
@@ -1357,8 +1643,12 @@ app.post('/api/registrations/:id/approve', requireRole('organization'), async (r
       return res.status(400).json({ success: false, error: 'Chương trình đã đủ chỉ tiêu tối đa!' });
     }
 
-    await new sql.Request(tx).input('aid', sql.Int, appId)
-      .query(`UPDATE dbo.applications SET status = 'APPROVED', updated_at = SYSUTCDATETIME() WHERE application_id = @aid`);
+    const approved = await tx.request().input('aid', sql.Int, appId)
+      .query("UPDATE dbo.applications SET status = 'APPROVED', updated_at = SYSUTCDATETIME() WHERE application_id = @aid AND status IN ('PENDING', 'NEEDS_INFO')");
+    if (!approved.rowsAffected[0]) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Trạng thái đơn đã thay đổi. Vui lòng tải lại.' });
+    }
     await new sql.Request(tx).input('aid', sql.Int, appId).input('rev', sql.Int, req.auth.userId)
       .query(`INSERT INTO dbo.application_reviews (application_id, reviewer_id, decision, reason) VALUES (@aid, @rev, 'APPROVED', N'Đạt yêu cầu tham gia')`);
 
@@ -1389,7 +1679,12 @@ app.post('/api/registrations/:id/reject', requireRole('organization'), async (re
     const appRow = aRes.recordset[0];
     if (!appRow || appRow.organization_id !== req.auth.id) { await tx.rollback(); return res.status(403).json({ success: false, error: 'Không có quyền!' }); }
 
-    await new sql.Request(tx).input('aid', sql.Int, appId).query(`UPDATE dbo.applications SET status = 'REJECTED', updated_at = SYSUTCDATETIME() WHERE application_id = @aid`);
+    const rejected = await tx.request().input('aid', sql.Int, appId)
+      .query("UPDATE dbo.applications SET status = 'REJECTED', updated_at = SYSUTCDATETIME() WHERE application_id = @aid AND status IN ('PENDING', 'NEEDS_INFO')");
+    if (!rejected.rowsAffected[0]) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Đơn đăng ký không còn chờ xét duyệt.' });
+    }
     await new sql.Request(tx).input('aid', sql.Int, appId).input('rev', sql.Int, req.auth.userId).input('rsn', sql.NVarChar(1000), reason)
       .query(`INSERT INTO dbo.application_reviews (application_id, reviewer_id, decision, reason) VALUES (@aid, @rev, 'REJECTED', @rsn)`);
 
@@ -1408,9 +1703,14 @@ app.post('/api/registrations/:id/reject', requireRole('organization'), async (re
 });
 
 app.post('/api/registrations/:id/request-info', requireRole('organization'), async (req, res) => {
-  const { reason } = req.body;
-  if (!reason || !reason.trim()) return res.status(400).json({ success: false, error: 'Vui lòng nhập nội dung cần bổ sung!' });
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (!reason || reason.length > 1000) {
+    return res.status(400).json({ success: false, error: 'Vui lòng nhập nội dung yêu cầu bổ sung, tối đa 1.000 ký tự.' });
+  }
   const appId = Number(req.params.id);
+  if (!Number.isInteger(appId) || appId <= 0 || appId > 2147483647) {
+    return res.status(400).json({ success: false, error: 'Mã đơn đăng ký không hợp lệ.' });
+  }
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
@@ -1420,7 +1720,13 @@ app.post('/api/registrations/:id/request-info', requireRole('organization'), asy
     const appRow = aRes.recordset[0];
     if (!appRow || appRow.organization_id !== req.auth.id) { await tx.rollback(); return res.status(403).json({ success: false, error: 'Không có quyền!' }); }
 
-    await new sql.Request(tx).input('aid', sql.Int, appId).query(`UPDATE dbo.applications SET status = 'NEEDS_INFO', updated_at = SYSUTCDATETIME() WHERE application_id = @aid`);
+    const result = await new sql.Request(tx).input('aid', sql.Int, appId)
+      .query(`UPDATE dbo.applications SET status = 'NEEDS_INFO', updated_at = SYSUTCDATETIME()
+        WHERE application_id = @aid AND status = 'PENDING'`);
+    if (!result.rowsAffected[0]) {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Đơn đăng ký không còn ở trạng thái chờ xét duyệt.' });
+    }
     await new sql.Request(tx).input('aid', sql.Int, appId).input('rev', sql.Int, req.auth.userId).input('rsn', sql.NVarChar(1000), reason)
       .query(`INSERT INTO dbo.application_reviews (application_id, reviewer_id, decision, reason) VALUES (@aid, @rev, 'NEEDS_INFO', @rsn)`);
 
@@ -1453,7 +1759,7 @@ app.post('/api/attendance/mark', requireRole('coordinator', 'organization'), asy
              p.organization_id, p.status AS prog_status,
              ps.starts_at AS shift_start, ps.ends_at AS shift_end
       FROM dbo.applications a
-      JOIN dbo.programs p ON a.program_id = p.program_id
+      JOIN dbo.programs p WITH (UPDLOCK, HOLDLOCK) ON a.program_id = p.program_id
       JOIN dbo.program_shifts ps ON ps.shift_id = @sid AND ps.program_id = a.program_id
       WHERE a.application_id = @aid
     `);
@@ -1461,6 +1767,10 @@ app.post('/api/attendance/mark', requireRole('coordinator', 'organization'), asy
     if (!info) {
       await tx.rollback();
       return res.status(404).json({ success: false, error: 'Đơn đăng ký và ca hoạt động không cùng chương trình!' });
+    }
+    if (!['PRESENT', 'ABSENT'].includes(status) || info.prog_status !== 'ONGOING') {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Chỉ điểm danh ca của chương trình đang diễn ra.' });
     }
     if (info.app_status !== 'APPROVED') {
       await tx.rollback();
@@ -1477,13 +1787,25 @@ app.post('/api/attendance/mark', requireRole('coordinator', 'organization'), asy
 
     const cin = status === 'PRESENT' ? new Date(checkIn || info.shift_start) : null;
     const cout = status === 'PRESENT' && checkOut ? new Date(checkOut) : null;
-    if (status === 'PRESENT' && cout && cout <= cin) {
+    if (status === 'PRESENT' && (!Number.isFinite(+cin) || (cout && (!Number.isFinite(+cout) || cout <= cin)))) {
       await tx.rollback();
       return res.status(400).json({ success: false, error: 'Giờ ra phải lớn hơn giờ vào!' });
     }
 
     const exAtt = await new sql.Request(tx).input('aid', sql.Int, appId).input('sid', sql.Int, sId)
-      .query(`SELECT attendance_id FROM dbo.attendance_records WHERE application_id = @aid AND shift_id = @sid`);
+      .query(`SELECT ar.attendance_id, ar.status, ar.check_in, ar.check_out, hc.status AS hour_status
+        FROM dbo.attendance_records ar LEFT JOIN dbo.hour_confirmations hc ON hc.attendance_id = ar.attendance_id
+        WHERE ar.application_id = @aid AND ar.shift_id = @sid`);
+    const existingAttendance = exAtt.recordset[0];
+    if (existingAttendance && existingAttendance.status === status &&
+      +existingAttendance.check_in === +cin && +existingAttendance.check_out === +cout) {
+      await tx.commit();
+      return res.json({ success: true, attendanceId: existingAttendance.attendance_id });
+    }
+    if (existingAttendance?.hour_status === 'CONFIRMED') {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Ca đã xác nhận giờ. Hãy dùng chức năng đề xuất điều chỉnh.' });
+    }
 
     let attendanceId;
     if (exAtt.recordset[0]) {
@@ -1498,6 +1820,11 @@ app.post('/api/attendance/mark', requireRole('coordinator', 'organization'), asy
         .input('st', sql.VarChar(10), status).input('cin', sql.DateTime2, cin).input('cout', sql.DateTime2, cout).input('rec', sql.Int, req.auth.userId)
         .query(`INSERT INTO dbo.attendance_records (application_id, shift_id, program_id, status, check_in, check_out, recorded_by) OUTPUT INSERTED.attendance_id VALUES (@aid, @sid, @pid, @st, @cin, @cout, @rec)`);
       attendanceId = ins.recordset[0].attendance_id;
+    }
+
+    if (status === 'ABSENT' || !cout) {
+      await tx.request().input('id', sql.Int, attendanceId)
+        .query("DELETE FROM dbo.hour_confirmations WHERE attendance_id = @id AND status <> 'CONFIRMED'");
     }
 
     // Nếu PRESENT và đã có giờ ra -> tính proposed_minutes và tạo/cập nhật hour_confirmations PENDING (DP08)
@@ -1527,16 +1854,29 @@ app.post('/api/attendance/mark', requireRole('coordinator', 'organization'), asy
 
 // ĐPV đề xuất điều chỉnh điểm danh (DP06)
 app.post('/api/attendance-adjustments', requireRole('coordinator', 'organization'), async (req, res) => {
-  const { attendanceId, proposedCheckIn, proposedCheckOut, reason } = req.body;
+  const { attendanceId, reason } = req.body;
+  const checkIn = new Date(req.body.proposedCheckIn);
+  const checkOut = new Date(req.body.proposedCheckOut);
+  if (!(checkOut > checkIn) || typeof reason !== 'string' || !reason.trim() || reason.length > 1000) {
+    return res.status(400).json({ success: false, error: 'Giờ ra phải sau giờ vào và cần có lý do điều chỉnh.' });
+  }
   const pool = await getPool();
   try {
-    await pool.request()
+    const inserted = await pool.request()
       .input('att_id', sql.Int, Number(attendanceId))
-      .input('cin', sql.DateTime2, new Date(proposedCheckIn))
-      .input('cout', sql.DateTime2, new Date(proposedCheckOut))
-      .input('rsn', sql.NVarChar(1000), reason)
+      .input('cin', sql.DateTime2, checkIn)
+      .input('cout', sql.DateTime2, checkOut)
+      .input('rsn', sql.NVarChar(1000), reason.trim())
       .input('by', sql.Int, req.auth.userId)
-      .query(`INSERT INTO dbo.attendance_adjustments (attendance_id, proposed_check_in, proposed_check_out, reason, requested_by, status) VALUES (@att_id, @cin, @cout, @rsn, @by, 'PENDING')`);
+      .query(`INSERT INTO dbo.attendance_adjustments (attendance_id, proposed_check_in, proposed_check_out, reason, requested_by, status)
+        SELECT ar.attendance_id, @cin, @cout, @rsn, @by, 'PENDING' FROM dbo.attendance_records ar
+        JOIN dbo.programs p WITH (UPDLOCK, HOLDLOCK) ON p.program_id = ar.program_id
+        WHERE ar.attendance_id = @att_id AND p.status = 'ONGOING'
+          AND EXISTS (SELECT 1 FROM dbo.organization_members m WHERE m.organization_id = p.organization_id AND m.user_id = @by AND m.is_active = 1)
+          AND NOT EXISTS (SELECT 1 FROM dbo.attendance_adjustments WHERE attendance_id = @att_id AND status = 'PENDING')`);
+    if (!inserted.rowsAffected[0]) {
+      return res.status(409).json({ success: false, error: 'Ca không thể điều chỉnh hoặc đã có đề xuất đang chờ.' });
+    }
     res.status(201).json({ success: true });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
@@ -1545,21 +1885,28 @@ app.post('/api/attendance-adjustments', requireRole('coordinator', 'organization
 
 // Tổ chức duyệt/từ chối đề xuất điều chỉnh điểm danh (TC12)
 app.post('/api/attendance-adjustments/:id/decide', requireRole('organization'), async (req, res) => {
-  const { decision, decisionReason } = req.body; // 'APPROVED' | 'REJECTED'
+  const { decision, decisionReason } = req.body;
+  if (!['APPROVED', 'REJECTED'].includes(decision) || (decision === 'REJECTED' && !decisionReason?.trim())) {
+    return res.status(400).json({ success: false, error: 'Vui lòng chọn kết quả và nhập lý do nếu từ chối.' });
+  }
   const adjId = Number(req.params.id);
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
     const r = await new sql.Request(tx).input('id', sql.Int, adjId).query(`
-      SELECT adj.*, ar.shift_id, ps.starts_at AS shift_start, ps.ends_at AS shift_end
-      FROM dbo.attendance_adjustments adj
+      SELECT adj.*, ps.starts_at AS shift_start, ps.ends_at AS shift_end, p.organization_id, p.status AS program_status
+      FROM dbo.attendance_adjustments adj WITH (UPDLOCK, HOLDLOCK)
       JOIN dbo.attendance_records ar ON adj.attendance_id = ar.attendance_id
       JOIN dbo.program_shifts ps ON ar.shift_id = ps.shift_id
+      JOIN dbo.programs p WITH (UPDLOCK, HOLDLOCK) ON p.program_id = ar.program_id
       WHERE adj.adjustment_id = @id
     `);
     const adj = r.recordset[0];
-    if (!adj) { await tx.rollback(); return res.status(404).json({ success: false, error: 'Không tìm thấy đề xuất' }); }
+    if (!adj || adj.organization_id !== req.auth.id || adj.status !== 'PENDING' || adj.program_status !== 'ONGOING') {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Đề xuất không thuộc tổ chức hoặc không còn chờ xử lý.' });
+    }
 
     await new sql.Request(tx)
       .input('id', sql.Int, adjId).input('st', sql.VarChar(20), decision)
@@ -1576,7 +1923,12 @@ app.post('/api/attendance-adjustments/:id/decide', requireRole('organization'), 
       const proposedMinutes = computeOverlapMinutes(adj.proposed_check_in, adj.proposed_check_out, adj.shift_start, adj.shift_end);
       await new sql.Request(tx)
         .input('att_id', sql.Int, adj.attendance_id).input('mins', sql.Int, proposedMinutes)
-        .query(`UPDATE dbo.hour_confirmations SET proposed_minutes = @mins, confirmed_minutes = NULL, status = 'PENDING', decided_by = NULL, decided_at = NULL, updated_at = SYSUTCDATETIME() WHERE attendance_id = @att_id`);
+        .input('by', sql.Int, adj.requested_by)
+        .query(`UPDATE dbo.hour_confirmations SET proposed_minutes = @mins, proposed_by = @by,
+          confirmed_minutes = NULL, status = 'PENDING', decided_by = NULL, decided_at = NULL, reason = NULL,
+          updated_at = SYSUTCDATETIME() WHERE attendance_id = @att_id;
+          IF @@ROWCOUNT = 0 INSERT INTO dbo.hour_confirmations (attendance_id, proposed_minutes, proposed_by)
+            VALUES (@att_id, @mins, @by);`);
     }
 
     await tx.commit();
@@ -1589,24 +1941,32 @@ app.post('/api/attendance-adjustments/:id/decide', requireRole('organization'), 
 
 // Tổ chức xác nhận hoặc từ chối giờ tình nguyện (TC13)
 app.post('/api/hour-confirmations/:id/decide', requireRole('organization'), async (req, res) => {
-  const { decision, confirmedMinutes, reason } = req.body; // 'CONFIRMED' | 'REJECTED'
+  const { decision, confirmedMinutes, reason } = req.body;
+  if (!['CONFIRMED', 'REJECTED'].includes(decision)) {
+    return res.status(400).json({ success: false, error: 'Vui lòng chọn kết quả xác nhận giờ.' });
+  }
   const confId = Number(req.params.id);
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
     const hcRes = await new sql.Request(tx).input('id', sql.Int, confId).query(`
-      SELECT hc.*, a.volunteer_id, a.program_id, p.program_name, p.organization_id
-      FROM dbo.hour_confirmations hc
+      SELECT hc.*, a.volunteer_id, a.program_id, p.program_name, p.organization_id, p.status AS program_status
+      FROM dbo.hour_confirmations hc WITH (UPDLOCK, HOLDLOCK)
       JOIN dbo.attendance_records ar ON hc.attendance_id = ar.attendance_id
       JOIN dbo.applications a ON ar.application_id = a.application_id
-      JOIN dbo.programs p ON a.program_id = p.program_id
+      JOIN dbo.programs p WITH (UPDLOCK, HOLDLOCK) ON a.program_id = p.program_id
       WHERE hc.confirmation_id = @id
     `);
     const hc = hcRes.recordset[0];
     if (!hc || hc.organization_id !== req.auth.id) {
       await tx.rollback();
       return res.status(403).json({ success: false, error: 'Không có quyền xác nhận giờ này!' });
+    }
+
+    if (hc.status !== 'PENDING' || hc.program_status !== 'ONGOING') {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Bản ghi giờ công không còn chờ xác nhận.' });
     }
 
     // Kiểm tra còn điều chỉnh PENDING không (Mục 2.2.6)
@@ -1619,6 +1979,10 @@ app.post('/api/hour-confirmations/:id/decide', requireRole('organization'), asyn
 
     if (decision === 'CONFIRMED') {
       const mins = confirmedMinutes != null ? Number(confirmedMinutes) : hc.proposed_minutes;
+      if (!Number.isInteger(mins) || mins < 0 || mins > hc.proposed_minutes) {
+        await tx.rollback();
+        return res.status(400).json({ success: false, error: 'Phút xác nhận phải từ 0 đến số phút đề xuất.' });
+      }
       await new sql.Request(tx)
         .input('id', sql.Int, confId).input('mins', sql.Int, mins).input('by', sql.Int, req.auth.userId)
         .query(`UPDATE dbo.hour_confirmations SET status = 'CONFIRMED', confirmed_minutes = @mins, decided_by = @by, decided_at = SYSUTCDATETIME(), updated_at = SYSUTCDATETIME() WHERE confirmation_id = @id`);
@@ -1682,6 +2046,14 @@ app.post('/api/reviews', requireRole('volunteer', 'coordinator'), async (req, re
 app.put('/api/volunteers/:id', requireRole('volunteer', 'coordinator', 'admin'), async (req, res) => {
   const targetUserId = req.auth.role === 'admin' ? Number(req.params.id) : req.auth.userId;
   const { fullName, phone, dob, city, district, bio, availability, skillIds } = req.body;
+  if ((fullName !== undefined && (typeof fullName !== 'string' || !fullName.trim())) ||
+    (skillIds !== undefined && (!Array.isArray(skillIds) || skillIds.some((item) => {
+      const id = Number(item?.skillId ?? item);
+      const proficiency = Number(item?.proficiency ?? 3);
+      return !Number.isInteger(id) || id < 1 || !Number.isInteger(proficiency) || proficiency < 1 || proficiency > 5;
+    })))) {
+    return res.status(400).json({ success: false, error: 'Vui lòng kiểm tra tên và kỹ năng trong hồ sơ.' });
+  }
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
@@ -1689,31 +2061,44 @@ app.put('/api/volunteers/:id', requireRole('volunteer', 'coordinator', 'admin'),
     if (fullName || phone !== undefined) {
       await new sql.Request(tx)
         .input('uid', sql.Int, targetUserId)
-        .input('name', sql.NVarChar(100), fullName)
-        .input('phone', sql.VarChar(20), phone || null)
-        .query(`UPDATE dbo.users SET full_name = COALESCE(@name, full_name), phone = @phone, updated_at = SYSUTCDATETIME() WHERE user_id = @uid`);
+        .input('name', sql.NVarChar(100), fullName?.trim() ?? null)
+        .input('phone', sql.VarChar(20), phone || null).input('set_phone', sql.Bit, phone !== undefined)
+        .query(`UPDATE dbo.users SET full_name = COALESCE(@name, full_name),
+          phone = CASE WHEN @set_phone = 1 THEN @phone ELSE phone END,
+          updated_at = SYSUTCDATETIME() WHERE user_id = @uid`);
     }
-    await new sql.Request(tx)
-      .input('uid', sql.Int, targetUserId)
+    await tx.request().input('uid', sql.Int, targetUserId)
       .input('dob', sql.Date, dob || null)
-      .input('city', sql.NVarChar(100), city || null)
-      .input('dist', sql.NVarChar(100), district || null)
-      .input('bio', sql.NVarChar(1000), bio || null)
-      .input('avail', sql.NVarChar(500), availability || null)
-      .query(`UPDATE dbo.volunteer_profiles SET date_of_birth = COALESCE(@dob, date_of_birth), city = @city, district = @dist, bio = @bio, availability = @avail, updated_at = SYSUTCDATETIME() WHERE user_id = @uid`);
+      .input('city', sql.NVarChar(100), city || null).input('set_city', sql.Bit, city !== undefined)
+      .input('dist', sql.NVarChar(100), district || null).input('set_dist', sql.Bit, district !== undefined)
+      .input('bio', sql.NVarChar(1000), bio || null).input('set_bio', sql.Bit, bio !== undefined)
+      .input('avail', sql.NVarChar(500), availability || null).input('set_avail', sql.Bit, availability !== undefined)
+      .query(`UPDATE dbo.volunteer_profiles SET date_of_birth = COALESCE(@dob, date_of_birth),
+        city = CASE WHEN @set_city = 1 THEN @city ELSE city END,
+        district = CASE WHEN @set_dist = 1 THEN @dist ELSE district END,
+        bio = CASE WHEN @set_bio = 1 THEN @bio ELSE bio END,
+        availability = CASE WHEN @set_avail = 1 THEN @avail ELSE availability END,
+        updated_at = SYSUTCDATETIME() WHERE user_id = @uid`);
 
     if (Array.isArray(skillIds)) {
-      await new sql.Request(tx).input('uid', sql.Int, targetUserId).query(`DELETE FROM dbo.volunteer_skills WHERE user_id = @uid`);
-      for (const sItem of skillIds) {
-        const sId = typeof sItem === 'object' ? sItem.skillId : sItem;
-        const prof = typeof sItem === 'object' ? sItem.proficiency || 3 : 3;
-        await new sql.Request(tx).input('uid', sql.Int, targetUserId).input('sid', sql.Int, Number(sId)).input('prof', sql.TinyInt, Number(prof))
-          .query(`INSERT INTO dbo.volunteer_skills (user_id, skill_id, proficiency) VALUES (@uid, @sid, @prof)`);
-      }
+      const skills = [...new Map(skillIds.map((item) => {
+        const id = Number(item?.skillId ?? item);
+        return [id, { id, proficiency: Number(item?.proficiency ?? 3) }];
+      })).values()];
+      await tx.request().input('uid', sql.Int, targetUserId).input('skills', sql.NVarChar(sql.MAX), JSON.stringify(skills))
+        .query(`DECLARE @selected TABLE (skill_id INT PRIMARY KEY, proficiency TINYINT);
+          INSERT INTO @selected (skill_id, proficiency)
+            SELECT id, proficiency FROM OPENJSON(@skills) WITH (id INT, proficiency TINYINT);
+          DELETE FROM dbo.volunteer_skills WHERE user_id = @uid
+            AND skill_id NOT IN (SELECT skill_id FROM @selected);
+          UPDATE v SET proficiency = s.proficiency FROM dbo.volunteer_skills v
+            JOIN @selected s ON v.skill_id = s.skill_id WHERE v.user_id = @uid;
+          INSERT INTO dbo.volunteer_skills (user_id, skill_id, proficiency)
+            SELECT @uid, s.skill_id, s.proficiency FROM @selected s
+            WHERE NOT EXISTS (SELECT 1 FROM dbo.volunteer_skills v WHERE v.user_id = @uid AND v.skill_id = s.skill_id);`);
     }
     await tx.commit();
-    const updated = await buildUserSession(pool, targetUserId);
-    res.json({ success: true, volunteer: updated });
+    res.json({ success: true });
   } catch (err) {
     await tx.rollback();
     res.status(400).json({ success: false, error: err.message });
@@ -1748,7 +2133,7 @@ app.post('/api/users/:id/role', requireRole('admin'), async (req, res) => {
 app.post('/api/organizations/:id/approve', requireRole('admin'), async (req, res) => {
   const oid = Number(req.params.id);
   const pool = await getPool();
-  await pool.request().input('oid', sql.Int, oid).query(`UPDATE dbo.organizations SET status = 'ACTIVE', updated_at = SYSUTCDATETIME() WHERE organization_id = @oid`);
+  await pool.request().input('oid', sql.Int, oid).query(`UPDATE dbo.organizations SET status = 'ACTIVE', reject_reason = NULL, updated_at = SYSUTCDATETIME() WHERE organization_id = @oid AND archived_at IS NULL`);
   await writeAuditLog(pool, { actorId: req.auth.userId, action: 'APPROVE_ORG', resourceType: 'ORGANIZATION', resourceId: oid, result: 'SUCCESS' });
   res.json({ success: true });
 });
@@ -1757,7 +2142,7 @@ app.post('/api/organizations/:id/toggle-lock', requireRole('admin'), async (req,
   const oid = Number(req.params.id);
   const pool = await getPool();
   await pool.request().input('oid', sql.Int, oid)
-    .query(`UPDATE dbo.organizations SET status = CASE WHEN status = 'SUSPENDED' THEN 'ACTIVE' ELSE 'SUSPENDED' END, updated_at = SYSUTCDATETIME() WHERE organization_id = @oid`);
+    .query(`UPDATE dbo.organizations SET status = CASE WHEN status = 'SUSPENDED' THEN 'ACTIVE' ELSE 'SUSPENDED' END, reject_reason = NULL, updated_at = SYSUTCDATETIME() WHERE organization_id = @oid AND archived_at IS NULL`);
   res.json({ success: true });
 });
 
@@ -1796,13 +2181,33 @@ app.post('/api/notifications/read-all', requireAuth, async (req, res) => {
 });
 
 app.post('/api/notifications/broadcast', requireRole('admin'), async (req, res) => {
-  const { title, message } = req.body;
-  const pool = await getPool();
-  const usersRes = await pool.request().query(`SELECT user_id FROM dbo.users WHERE status = 'ACTIVE'`);
-  for (const u of usersRes.recordset) {
-    await createNotificationSql(pool, { userId: u.user_id, notificationType: 'SYSTEM', title, message });
+  const { title, message, targetGroup = 'all' } = req.body;
+  const roles = { all: null, volunteer: 'VOLUNTEER', organization: 'ORGANIZER' };
+  if (!Object.hasOwn(roles, targetGroup) || typeof title !== 'string' || !title.trim() || title.length > 255 ||
+      typeof message !== 'string' || !message.trim()) {
+    return res.status(400).json({ success: false, error: 'Vui lòng kiểm tra người nhận, tiêu đề và nội dung.' });
   }
+  const pool = await getPool();
+  await pool.request().input('role', sql.VarChar(30), roles[targetGroup])
+    .input('title', sql.NVarChar(255), title.trim()).input('message', sql.NVarChar(sql.MAX), message.trim())
+    .query(`INSERT INTO dbo.notifications (user_id, notification_type, title, message)
+      SELECT u.user_id, 'SYSTEM', @title, @message FROM dbo.users u
+      JOIN dbo.user_roles ur ON ur.user_id = u.user_id JOIN dbo.roles r ON r.role_id = ur.role_id
+      WHERE u.status = 'ACTIVE' AND u.archived_at IS NULL AND (
+        r.role_code = @role OR (@role IS NULL AND r.role_code <> 'ADMIN') OR (@role = 'VOLUNTEER' AND r.role_code = 'COORDINATOR')
+      )`);
   res.json({ success: true });
+});
+
+registerExperienceRoutes(app, requireRole);
+
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  console.error('API request failed:', err.message);
+  res.status(err.status === 400 ? 400 : 500).json({
+    success: false,
+    error: err.status === 400 ? 'Dữ liệu gửi lên không hợp lệ.' : 'Máy chủ không thể xử lý yêu cầu. Vui lòng thử lại.'
+  });
 });
 
 // ==========================================

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { useApp } from '../context/useApp';
 import { useModalClose } from '../hooks/useModalClose';
 import {
@@ -63,7 +63,7 @@ const SCREEN = {
 };
 
 export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
-  const { login, setSession, showToast, syncWithBackend } = useApp();
+  const { login, setSession, showToast } = useApp();
 
   const [roleTab, setRoleTab] = useState('volunteer');
   const [email, setEmail] = useState('');
@@ -78,6 +78,8 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotError, setForgotError] = useState('');
 
+  const [verifiedSession, setVerifiedSession] = useState(null);
+
   const resetAll = useCallback(() => {
     setEmail('');
     setPassword('');
@@ -87,6 +89,7 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
     setForgotEmail('');
     setForgotOtp('');
     setForgotError('');
+    setVerifiedSession(null);
   }, []);
 
   const handleClose = useCallback(() => {
@@ -95,6 +98,17 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
   }, [resetAll, onClose]);
 
   const { handleBackdropClick } = useModalClose(isOpen, handleClose);
+
+  useEffect(() => {
+    if (!isOpen || !verifiedSession) return;
+    const { role, user, token } = verifiedSession;
+    const timeout = setTimeout(() => {
+      setSession(role, user, token || '');
+      showToast('Xác minh thành công! Chào mừng ' + (user.fullName || user.name), 'success');
+      onClose();
+    }, 1000);
+    return () => clearTimeout(timeout);
+  }, [isOpen, verifiedSession, setSession, showToast, onClose]);
 
   if (!isOpen) return null;
 
@@ -153,13 +167,8 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setSession(data.role, data.user, data.token || '');
-        syncWithBackend();
-        showToast(`Xác minh thành công! Chào mừng ${data.user.fullName || data.user.name}`, 'success');
+        setVerifiedSession(data);
         setScreen(SCREEN.FORGOT_SUCCESS);
-        setTimeout(() => {
-          handleClose();
-        }, 1200);
       } else {
         setForgotError(data.error || 'invalid_otp');
       }
@@ -171,21 +180,22 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
 
   return (
     <div onClick={handleBackdropClick} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d1f16]/65 backdrop-blur-xs">
-      <div className="bg-white rounded-3xl shadow-[0_24px_60px_rgba(13,31,22,0.28)] border border-[#0d530e]/12 max-w-md w-full overflow-hidden animate-scale-up">
+      <div role="dialog" aria-modal="true" aria-labelledby="login-title" className="bg-white rounded-3xl shadow-[0_24px_60px_rgba(13,31,22,0.28)] border border-[#0d530e]/12 max-w-md w-full overflow-hidden animate-scale-up">
 
         {/* ===== HEADER ===== */}
         <div className="p-5 border-b border-[#e8f2ed] flex items-center justify-between bg-[#f5f9f7]">
           <div className="flex items-center gap-2">
-            {screen !== SCREEN.LOGIN && (
+            {[SCREEN.FORGOT_EMAIL, SCREEN.FORGOT_OTP].includes(screen) && (
               <button
-                onClick={() => { setScreen(SCREEN.LOGIN); setForgotError(''); }}
+                aria-label="Quay lại"
+                onClick={resetAll}
                 className="p-1.5 text-[#5a6b5c] hover:text-[#0d530e] rounded-full hover:bg-[#e8f2ed] cursor-pointer mr-1"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
             )}
             <div>
-              <h3 className="font-bold text-[#0d530e] text-lg">
+              <h3 id="login-title" className="font-bold text-[#0d530e] text-lg">
                 {screen === SCREEN.LOGIN && 'Đăng Nhập Hệ Thống'}
                 {screen === SCREEN.FORGOT_EMAIL && 'Khôi Phục Quyền Truy Cập'}
                 {screen === SCREEN.FORGOT_OTP && 'Xác Minh Danh Tính'}
@@ -194,7 +204,7 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
               <p className="text-xs text-[#5a6b5c]">Cổng Kết Nối Tình Nguyện Viên V-Connect</p>
             </div>
           </div>
-          <button onClick={handleClose} className="p-1.5 text-[#5a6b5c] hover:text-[#0d530e] rounded-full hover:bg-[#e8f2ed] cursor-pointer">
+          <button onClick={handleClose} aria-label="Đóng" className="p-1.5 text-[#5a6b5c] hover:text-[#0d530e] rounded-full hover:bg-[#e8f2ed] cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -223,6 +233,10 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
               <span>Đơn Vị Tổ Chức</span>
             </button>
           </div>
+        )}
+
+        {screen === SCREEN.LOGIN && roleTab === 'volunteer' && (
+          <p className="mx-5 mb-4 -mt-2 text-xs text-[#5a6b5c]">Điều phối viên cũng đăng nhập ở tab này.</p>
         )}
 
         {/* ===== LỖI ===== */}
@@ -369,7 +383,7 @@ export const LoginModal = ({ isOpen, onClose, onSwitchToRegister }) => {
             Chưa có tài khoản?{' '}
             <button
               type="button"
-              onClick={() => { handleClose(); onSwitchToRegister(); }}
+              onClick={onSwitchToRegister}
               className="text-[#0d530e] hover:text-[#d49b11] font-bold underline cursor-pointer transition-colors"
             >
               Đăng ký tham gia ngay

@@ -1,5 +1,7 @@
+import { applicationStatus, applicationStatusLabel, applicationStatusColor, formatDateTimeVN, isUpcoming, recruitmentStatus, recruitmentLabels } from '../data/participation';
 import React, { useState, useCallback } from 'react';
 import { useApp } from '../context/useApp';
+import { RegistrationActions } from './RegistrationActions';
 import { useModalClose } from '../hooks/useModalClose';
 import {
   X,
@@ -21,7 +23,6 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
     currentUser,
     registrations,
     registerForActivity,
-    cancelRegistration,
     confirmVolunteerAttendance,
     reviews,
     submitActivityReview
@@ -36,6 +37,9 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
   const [reviewError, setReviewError] = useState('');
 
   const handleClose = useCallback(() => {
+    setMessage('');
+    setReviewComment('');
+    setReviewRating(5);
     setActionError('');
     setReviewError('');
     setShowReviewForm(false);
@@ -51,9 +55,8 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
     ? registrations.find(
         (r) =>
           r.activityId === activity.id &&
-          (r.volunteerId === currentUser?.userId || r.volunteerId === currentUser?.id) &&
-          r.status !== 'WITHDRAWN' &&
-          r.status !== 'cancelled'
+          r.volunteerId === (currentUser?.userId || currentUser?.id) &&
+          applicationStatus(r.status) !== 'WITHDRAWN'
       )
     : null;
 
@@ -62,31 +65,21 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
     ? (activityReviews.reduce((acc, r) => acc + r.rating, 0) / activityReviews.length).toFixed(1)
     : null;
 
-  const progressPercent = Math.min(100, Math.round((activity.volunteersRegistered / activity.volunteersNeeded) * 100));
+  const progressPercent = activity.volunteersNeeded > 0
+    ? Math.min(100, Math.round(((activity.volunteersRegistered || 0) / activity.volunteersNeeded) * 100))
+    : 0;
 
-  const getActivityStatusLabel = (status) => {
-    switch (status) {
-      case 'OPEN':
-      case 'recruiting':
-        return { text: 'Đang mở đăng ký', cls: 'bg-[#e8f2ed] text-[#0d530e] border-[#0d530e]/25' };
-      case 'ONGOING':
-        return { text: 'Đang diễn ra', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
-      case 'COMPLETED':
-      case 'completed':
-        return { text: 'Đã kết thúc', cls: 'bg-[#f5f9f7] text-[#5a6b5c] border-[#d2d2d7]' };
-      case 'CANCELLED':
-      case 'cancelled':
-        return { text: 'Đã bị hủy', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
-      case 'DRAFT':
-      case 'pending_approval':
-        return { text: 'Bản nháp', cls: 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45' };
-      case 'rejected':
-        return { text: 'Bị từ chối', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
-      default:
-        return { text: 'Đã đóng đăng ký', cls: 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45' };
-    }
+  const recruitment = recruitmentStatus(activity);
+  const status = applicationStatus(myReg?.status);
+  const canConfirm = isUpcoming(activity);
+  const statusColors = {
+    open: 'bg-[#e8f2ed] text-[#0d530e] border-[#0d530e]/25',
+    ongoing: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    completed: 'bg-[#f5f9f7] text-[#5a6b5c] border-[#d2d2d7]',
+    cancelled: 'bg-rose-50 text-rose-700 border-rose-200'
   };
-  const statusInfo = getActivityStatusLabel(activity.status);
+  const statusColor = statusColors[recruitment] || 'bg-[#fef8e6] text-[#8a6100] border-[#eaae1a]/45';
+  const canReview = recruitment === 'completed' && Number(myReg?.hoursConfirmed) > 0 && !myReg?.ratedByVolunteer;
 
   const handleRegister = async () => {
     if (userRole === 'guest') {
@@ -121,24 +114,25 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
 
   return (
     <div onClick={handleBackdropClick} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d1f16]/65 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-3xl shadow-[0_24px_60px_rgba(13,31,22,0.3)] border border-[#0d530e]/15 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-scale-up my-auto">
+      <div role="dialog" aria-modal="true" aria-labelledby="activity-detail-title" className="bg-white rounded-3xl shadow-[0_24px_60px_rgba(13,31,22,0.3)] border border-[#0d530e]/15 max-w-3xl w-full max-h-[90dvh] flex flex-col overflow-hidden animate-scale-up my-auto">
         {/* Banner with close button */}
-        <div className="relative h-60 shrink-0 bg-[#0d1f16]">
+        <div className="relative min-h-60 shrink-0 bg-[#0d1f16]">
           <img
             src={activity.banner || 'https://images.unsplash.com/photo-1559027615-cd4628902d4a?w=800&auto=format&fit=crop&q=80'}
             alt={activity.title}
-            className="w-full h-full object-cover opacity-90"
+            className="absolute inset-0 w-full h-full object-cover opacity-90"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0a2d0b] via-[#0d530e]/45 to-transparent" />
 
           <button
             onClick={handleClose}
-            className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/40 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer"
+            aria-label="Đóng"
+            className="absolute z-10 top-4 right-4 w-9 h-9 rounded-full bg-black/40 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
 
-          <div className="absolute top-4 left-4 flex flex-wrap gap-2">
+          <div className="absolute top-4 left-4 right-14 flex flex-wrap gap-2">
             <span className="bg-white/95 text-[#0d530e] font-bold text-xs px-3.5 py-1 rounded-full shadow-xs">
               {activity.categoryName}
             </span>
@@ -148,7 +142,7 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
             </span>
           </div>
 
-          <div className="absolute bottom-4 left-6 right-6 text-white">
+          <div className="relative px-6 pt-25 pb-4 min-h-60 flex flex-col justify-end text-white pointer-events-none">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#f6c453] font-medium mb-1">
               <ShieldCheck className="w-4 h-4 text-[#eaae1a]" />
               <span>{activity.organizationName}</span>
@@ -159,7 +153,7 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
                 </span>
               )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold leading-snug drop-shadow-xs">
+            <h2 id="activity-detail-title" className="text-xl sm:text-2xl font-bold leading-snug drop-shadow-xs">
               {activity.title}
             </h2>
           </div>
@@ -185,8 +179,8 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
             </div>
 
             <div className="flex items-center gap-2 text-xs font-semibold">
-              <span className={`px-3.5 py-1.5 rounded-full border ${statusInfo.cls}`}>
-                {statusInfo.text}
+              <span className={`px-3.5 py-1.5 rounded-full border ${statusColor}`}>
+                {recruitmentLabels[recruitment]}
               </span>
             </div>
           </div>
@@ -198,7 +192,7 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
               <div>
                 <span className="font-semibold text-[#1f2d20] block">Thời gian diễn ra:</span>
                 <span className="text-[#555555]">
-                  {new Date(activity.startDate).toLocaleString('vi-VN')} đến {new Date(activity.endDate).toLocaleString('vi-VN')}
+                  {formatDateTimeVN(activity.startDate)} đến {formatDateTimeVN(activity.endDate)}
                 </span>
               </div>
             </div>
@@ -233,13 +227,15 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
               <p className="text-xs text-[#6d4c05] leading-relaxed">{activity.requirements}</p>
             </div>
 
-            <div className="bg-[#f5f9f7] p-4 rounded-2xl border border-[#0d530e]/20">
-              <h5 className="text-xs font-bold text-[#0d530e] mb-2 flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-[#0d530e]" />
-                Quyền lợi được hưởng
-              </h5>
-              <p className="text-xs text-[#2d5543] leading-relaxed">{activity.benefits}</p>
-            </div>
+            {activity.benefits?.trim() && (
+              <div className="bg-[#f5f9f7] p-4 rounded-2xl border border-[#0d530e]/20">
+                <h5 className="text-xs font-bold text-[#0d530e] mb-2 flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-[#0d530e]" />
+                  Quyền lợi được hưởng
+                </h5>
+                <p className="text-xs text-[#2d5543] leading-relaxed">{activity.benefits}</p>
+              </div>
+            )}
           </div>
 
           {/* Registration Section */}
@@ -250,47 +246,46 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
             </h4>
 
             {userRole === 'guest' ? (
-              <div className="bg-[#f5f9f7] p-5 rounded-2xl border border-[#0d530e]/15 text-center">
-                <p className="text-xs text-[#555555] mb-3.5">
-                  Bạn cần đăng nhập bằng tài khoản Tình nguyện viên để đăng ký tham gia hoạt động này.
+              recruitment === 'open' ? (
+                <div className="bg-[#f5f9f7] p-5 rounded-2xl border border-[#0d530e]/15 text-center">
+                  <p className="text-xs text-[#555555] mb-3.5">
+                    Bạn cần đăng nhập bằng tài khoản Tình nguyện viên để đăng ký tham gia hoạt động này.
+                  </p>
+                  <button
+                    onClick={onOpenLogin}
+                    className="vv-btn-primary px-6 py-2.5 text-xs font-bold shadow-sm cursor-pointer"
+                  >
+                    Đăng Nhập Ngay
+                  </button>
+                </div>
+              ) : (
+                <p className={`rounded-2xl border p-4 text-center text-xs font-semibold ${statusColor}`}>
+                  {recruitmentLabels[recruitment]}
                 </p>
-                <button
-                  onClick={onOpenLogin}
-                  className="vv-btn-primary px-6 py-2.5 text-xs font-bold shadow-sm cursor-pointer"
-                >
-                  Đăng Nhập Ngay
-                </button>
-              </div>
+              )
             ) : isVolunteer ? (
               myReg ? (
                 <div className="p-4 rounded-2xl bg-[#f5f9f7] border border-[#0d530e]/20 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-bold text-[#1f2d20]">Trạng thái đăng ký của bạn:</span>
-                      <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                        myReg.status === 'approved' ? 'bg-[#0d530e] text-white' :
-                        myReg.status === 'pending' ? 'bg-[#eaae1a] text-[#14251c]' : 'bg-rose-600 text-white'
-                      }`}>
-                        {myReg.status === 'approved' ? '✓ Đã Được Chấp Thuận' :
-                         myReg.status === 'pending' ? '⏳ Đang Chờ Xét Duyệt' : 'Bị Từ Chối'}
+                      <span className={`px-3 py-1 rounded-full text-xs font-bold ${applicationStatusColor(status)}`}>
+                        {applicationStatusLabel(status)}
                       </span>
                     </div>
 
-                    {(myReg.status === 'pending' || (myReg.status === 'approved' && myReg.attendanceStatus === 'not_yet')) && (
-                      <button
-                        onClick={() => cancelRegistration(myReg.id)}
-                        className="text-xs text-rose-600 hover:text-rose-800 font-semibold underline cursor-pointer"
-                      >
-                        Hủy đăng ký
-                      </button>
-                    )}
                   </div>
 
-                  {myReg.status === 'rejected' && myReg.orgRejectReason && (
+                  {status === 'REJECTED' && myReg.orgRejectReason && (
                     <p className="text-xs text-rose-700 font-medium">Lý do: {myReg.orgRejectReason}</p>
                   )}
 
-                  {myReg.status === 'approved' && !myReg.confirmedByVolunteer && (
+                  {status === 'NEEDS_INFO' && myReg.orgRejectReason && (
+                    <p className="text-xs text-orange-900 font-medium">Yêu cầu bổ sung: {myReg.orgRejectReason}</p>
+                  )}
+                  <RegistrationActions key={myReg.id} registration={myReg} activity={activity} />
+
+                  {status === 'APPROVED' && canConfirm && !myReg.confirmedByVolunteer && (
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-[#0d530e]/15">
                       <span className="text-xs text-[#445447]">Tổ chức yêu cầu bạn xác nhận tham gia trước ngày diễn ra:</span>
                       <button
@@ -302,23 +297,23 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
                     </div>
                   )}
 
-                  {myReg.status === 'approved' && myReg.confirmedByVolunteer && (
+                  {status === 'APPROVED' && myReg.confirmedByVolunteer && (
                     <div className="text-xs text-[#0d530e] font-medium flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-[#0d530e]" />
                       <span>Bạn đã xác nhận sẽ tham gia. Vui lòng có mặt đúng giờ!</span>
                     </div>
                   )}
 
-                  {myReg.attendanceStatus === 'present' && (
+                  {(myReg.attendanceStatus === 'present' || canReview) && (
                     <div className="vv-cta-banner text-white p-3.5 rounded-2xl text-xs flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <Award className="w-5 h-5 text-[#eaae1a]" />
                         <div>
                           <strong className="block">Đã điểm danh Có mặt!</strong>
-                          <span className="text-[#e2f0e9]">Xác nhận: +{myReg.hoursConfirmed} giờ công tình nguyện vào hồ sơ.</span>
+                          <span className="text-[#e2f0e9]">{myReg.hoursConfirmed > 0 ? 'Đã xác nhận ' + myReg.hoursConfirmed + ' giờ công.' : 'Chưa có giờ công được xác nhận.'}</span>
                         </div>
                       </div>
-                      {!myReg.ratedByVolunteer && (
+                      {canReview && (
                         <button
                           onClick={() => setShowReviewForm(true)}
                           className="vv-btn-gold font-bold px-4 py-1.5 text-xs cursor-pointer"
@@ -329,6 +324,8 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
                     </div>
                   )}
                 </div>
+              ) : recruitment !== 'open' ? (
+                <p className="text-xs font-semibold text-[#5a6b5c]">{recruitmentLabels[recruitment]}.</p>
               ) : (
                 <div className="bg-[#f7f9f7] p-4 rounded-2xl border border-[#0d530e]/15 space-y-3">
                   {actionError && (
@@ -353,7 +350,7 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
                     </span>
                     <button
                       onClick={handleRegister}
-                      disabled={submitting || (activity.status !== 'OPEN' && activity.status !== 'recruiting')}
+                      disabled={submitting}
                       className="vv-btn-primary px-6 py-2.5 text-xs font-bold disabled:opacity-50 shadow-sm flex items-center gap-1.5 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />
@@ -447,7 +444,7 @@ export const ActivityDetailModal = ({ activity, isOpen, onClose, onOpenLogin }) 
                       </div>
                     </div>
                     <p className="text-[#555555] italic">&quot;{rev.comment}&quot;</p>
-                    <span className="text-[10px] text-[#609f84] mt-1.5 block">{rev.createdAt}</span>
+                    <span className="text-[10px] text-[#609f84] mt-1.5 block">{formatDateTimeVN(rev.createdAt)}</span>
                   </div>
                 ))}
               </div>

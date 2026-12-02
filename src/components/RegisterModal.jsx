@@ -1,4 +1,4 @@
-﻿import React, { useState, useCallback } from 'react';
+﻿import React, { useState, useCallback, useRef } from 'react';
 import { useApp } from '../context/useApp';
 import { useModalClose } from '../hooks/useModalClose';
 import {
@@ -31,11 +31,11 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
   const [volFullName, setVolFullName] = useState('');
   const [volEmail, setVolEmail] = useState('');
   const [volPhone, setVolPhone] = useState('');
-  const [volDob, setVolDob] = useState('2004-05-10');
+  const [volDob, setVolDob] = useState('');
   const [volAddress, setVolAddress] = useState('');
-  const [volSkills, setVolSkills] = useState(['Sơ cấp cứu cơ bản', 'Làm việc nhóm']);
+  const [volSkills, setVolSkills] = useState([]);
   const [volNewSkill, setVolNewSkill] = useState('');
-  const [volInterests, setVolInterests] = useState(['Bảo vệ Môi trường']);
+  const [volInterests, setVolInterests] = useState([]);
   const [volBio, setVolBio] = useState('');
 
   // Organization fields
@@ -68,6 +68,16 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
   }, [resetAll, onClose]);
 
   const { handleBackdropClick } = useModalClose(isOpen, handleClose);
+
+  const formRef = useRef(null);
+  const changeAccountType = (type) => {
+    if (type === accountType) return;
+    setAccountType(type);
+    setErrorMsg('');
+    setPassword('');
+    setConfirmPassword('');
+    if (formRef.current) formRef.current.scrollTop = 0;
+  };
 
   if (!isOpen) return null;
 
@@ -189,18 +199,18 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
 
   return (
     <div onClick={handleBackdropClick} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d1f16]/65 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-3xl shadow-[0_24px_60px_rgba(13,31,22,0.28)] border border-[#0d530e]/12 max-w-lg w-full overflow-hidden animate-scale-up my-auto">
+      <div role="dialog" aria-modal="true" aria-labelledby="register-title" className="bg-white rounded-3xl shadow-[0_24px_60px_rgba(13,31,22,0.28)] border border-[#0d530e]/12 max-w-lg w-full overflow-hidden animate-scale-up my-auto">
         {/* Header */}
         <div className="p-5 border-b border-[#e8f2ed] flex items-center justify-between bg-[#f5f9f7]">
           <div>
-            <h3 className="font-bold text-[#0d530e] text-lg">
+            <h3 id="register-title" className="font-bold text-[#0d530e] text-lg">
               {screen === SCREEN.FORM && 'Đăng Ký Tài Khoản Mới'}
               {screen === SCREEN.OTP && 'Xác Minh Email'}
               {screen === SCREEN.SUCCESS && 'Đăng Ký Thành Công!'}
             </h3>
             <p className="text-xs text-[#5a6b5c]">Gia nhập cộng đồng tình nguyện V-Connect</p>
           </div>
-          <button onClick={handleClose} className="p-1.5 text-[#5a6b5c] hover:text-[#0d530e] rounded-full hover:bg-[#e8f2ed] cursor-pointer">
+          <button onClick={handleClose} aria-label="Đóng" className="p-1.5 text-[#5a6b5c] hover:text-[#0d530e] rounded-full hover:bg-[#e8f2ed] cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -293,7 +303,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
               </ul>
             </div>
             <button
-              onClick={() => { handleClose(); onSwitchToLogin(); }}
+              onClick={onSwitchToLogin}
               className="vv-btn-primary w-full py-3 text-xs font-bold shadow-sm cursor-pointer"
             >
               Đi Đến Trang Đăng Nhập
@@ -308,18 +318,18 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
             <div className="flex bg-[#f5f9f7] border border-[#0d530e]/12 p-1 m-5 rounded-full text-xs font-semibold">
               <button
                 type="button"
-                onClick={() => { setAccountType('volunteer'); setErrorMsg(''); }}
-                className={`flex-1 py-2.5 rounded-full flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                onClick={() => changeAccountType('volunteer')}
+                className={`flex-1 min-w-0 px-1 py-2 rounded-full flex items-center justify-center gap-1 text-[11px] sm:text-xs transition-all cursor-pointer ${
                   accountType === 'volunteer' ? 'bg-[#0d530e] text-white shadow-xs' : 'text-[#5a6b5c] hover:text-[#0d530e]'
                 }`}
               >
                 <User className="w-3.5 h-3.5" />
-                <span>Tôi là Tình Nguyện Viên</span>
+                <span>Tình Nguyện Viên</span>
               </button>
               <button
                 type="button"
-                onClick={() => { setAccountType('organization'); setErrorMsg(''); }}
-                className={`flex-1 py-2.5 rounded-full flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                onClick={() => changeAccountType('organization')}
+                className={`flex-1 min-w-0 px-1 py-2 rounded-full flex items-center justify-center gap-1 text-[11px] sm:text-xs transition-all cursor-pointer ${
                   accountType === 'organization' ? 'bg-[#1b5e3a] text-white shadow-xs' : 'text-[#5a6b5c] hover:text-[#0d530e]'
                 }`}
               >
@@ -336,7 +346,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
             )}
 
             {/* Form */}
-            <form onSubmit={handleSubmit} className="p-5 pt-0 max-h-[60vh] overflow-y-auto space-y-3.5 text-xs">
+            <form ref={formRef} onSubmit={handleSubmit} className="p-5 pt-0 max-h-[60vh] overflow-y-auto space-y-3.5 text-xs">
               {accountType === 'volunteer' ? (
                 <>
                   <div>
@@ -351,7 +361,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Email *</label>
                       <input
@@ -376,7 +386,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Mật khẩu *</label>
                       <div className="relative">
@@ -409,7 +419,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Ngày sinh</label>
                       <input
@@ -467,7 +477,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
 
                   <div>
                     <label className="block font-semibold text-[#1f2d20] mb-1">Lĩnh vực thiện nguyện quan tâm</label>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {categories.map((c) => (
                         <label
                           key={c.id}
@@ -514,7 +524,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Loại hình tổ chức</label>
                       <select
@@ -541,7 +551,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Người đại diện pháp lý *</label>
                       <input
@@ -566,7 +576,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Email tổ chức *</label>
                       <input
@@ -590,7 +600,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Mật khẩu *</label>
                       <div className="relative">
@@ -662,10 +672,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
               Đã có tài khoản?{' '}
               <button
                 type="button"
-                onClick={() => {
-                  handleClose();
-                  onSwitchToLogin();
-                }}
+                onClick={onSwitchToLogin}
                 className="text-[#0d530e] hover:text-[#d49b11] font-bold underline cursor-pointer transition-colors"
               >
                 Đăng nhập ngay
