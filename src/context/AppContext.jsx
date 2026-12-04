@@ -3,13 +3,7 @@ import {
   initialCategories,
   initialLocations,
   initialOrganizations,
-  initialVolunteers,
   initialActivities,
-  initialRegistrations,
-  initialReviews,
-  initialVolunteerEvaluations,
-  initialNotifications,
-  initialFeedbacks,
   initialSystemSettings
 } from '../data/initialData';
 import { AppContext } from './useApp';
@@ -55,16 +49,11 @@ const loadInitialSession = () => {
     if (!savedUser || !savedToken || savedRole === 'guest') {
       return { role: 'guest', user: null, token: '' };
     }
-    return { role: savedRole, user: savedUser, token: savedToken };
+    const { avatar: _avatar, logo: _logo, members: _members, ...user } = savedUser;
+    return { role: savedRole, user, token: savedToken };
   } catch {
     return { role: 'guest', user: null, token: '' };
   }
-};
-
-const stripPassword = (entity) => {
-  if (!entity || typeof entity !== 'object') return entity;
-  const { password: _password, ...safe } = entity;
-  return safe;
 };
 
 // API base path (proxied by Vite to http://localhost:5000 in dev)
@@ -73,14 +62,17 @@ const API_BASE = '/api';
 export const AppProvider = ({ children }) => {
   const [categories, setCategories] = useState(initialCategories);
   const [locations, setLocations] = useState(initialLocations);
-  const [organizations, setOrganizations] = useState(() => initialOrganizations.map(stripPassword));
-  const [volunteers, setVolunteers] = useState(() => initialVolunteers.map(stripPassword));
-  const [activities, setActivities] = useState(initialActivities);
-  const [registrations, setRegistrations] = useState(initialRegistrations);
-  const [reviews, setReviews] = useState(initialReviews);
-  const [volunteerEvaluations, setVolunteerEvaluations] = useState(initialVolunteerEvaluations);
-  const [notifications, setNotifications] = useState(initialNotifications);
-  const [feedbacks, setFeedbacks] = useState(initialFeedbacks);
+  const [organizations, setOrganizations] = useState(() => initialOrganizations
+    .filter((org) => org.status === 'active')
+    .map(({ id, name, licenseNumber, type, description, email, website, address, status }) =>
+      ({ id, name, licenseNumber, type, description, email, website, address, status })));
+  const [volunteers, setVolunteers] = useState([]);
+  const [activities, setActivities] = useState(() => initialActivities.filter((activity) => activity.approvalStatus === 'approved'));
+  const [registrations, setRegistrations] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [volunteerEvaluations, setVolunteerEvaluations] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [feedbacks, setFeedbacks] = useState([]);
   const [settings, setSettings] = useState(initialSystemSettings);
   const [skills, setSkills] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -96,6 +88,8 @@ export const AppProvider = ({ children }) => {
   const [userRole, setUserRole] = useState(initialSession.role);
   const [sessionUser, setSessionUser] = useState(initialSession.user);
   const [authToken, setAuthToken] = useState(initialSession.token);
+  const sessionToken = useRef(initialSession.token);
+  const bootstrapRequest = useRef(null);
 
   // Derive synced currentUser without cascading setState-in-effect
   const currentUser = useMemo(() => {
@@ -111,15 +105,36 @@ export const AppProvider = ({ children }) => {
     return sessionUser;
   }, [sessionUser, userRole, volunteers, organizations]);
 
-  const setCurrentUser = useCallback((user) => {
-    setSessionUser(user);
+  const applyBootstrapData = useCallback((data) => {
+    setCategories(data.categories ?? initialCategories);
+    setLocations(data.locations ?? initialLocations);
+    setOrganizations(data.organizations ?? []);
+    setVolunteers(data.volunteers ?? []);
+    setActivities(data.activities ?? []);
+    setRegistrations(data.registrations ?? []);
+    setReviews(data.reviews ?? []);
+    setVolunteerEvaluations(data.volunteerEvaluations ?? []);
+    setNotifications(data.notifications ?? []);
+    setFeedbacks(data.feedbacks ?? []);
+    setSettings({ ...initialSystemSettings, ...data.settings });
+    setSkills(data.skills ?? []);
+    setRoles(data.roles ?? []);
+    setUsers(data.users ?? []);
+    setOrganizationMembers(data.organizationMembers ?? []);
+    setHourConfirmations(data.hourConfirmations ?? []);
+    setAttendanceAdjustments(data.attendanceAdjustments ?? []);
+    setAuditLogs(data.auditLogs ?? []);
   }, []);
 
   const setSession = useCallback((role, user, token = '') => {
+    bootstrapRequest.current?.abort();
+    sessionToken.current = token;
+    setBackendOnline(false);
+    applyBootstrapData({});
     setUserRole(role);
     setSessionUser(user);
     setAuthToken(token);
-  }, []);
+  }, [applyBootstrapData]);
 
   // UI helpers: Toasts
   const [toasts, setToasts] = useState([]);
@@ -141,32 +156,11 @@ export const AppProvider = ({ children }) => {
     setStored(STORAGE_KEYS.CURRENT_ROLE, userRole);
   }, [userRole]);
   useEffect(() => {
-    setStored(STORAGE_KEYS.CURRENT_USER, currentUser);
-  }, [currentUser]);
+    setStored(STORAGE_KEYS.CURRENT_USER, sessionUser);
+  }, [sessionUser]);
   useEffect(() => {
     setStored(STORAGE_KEYS.AUTH_TOKEN, authToken);
   }, [authToken]);
-
-  const applyBootstrapData = useCallback((d) => {
-    if (d.categories) setCategories(d.categories);
-    if (d.locations) setLocations(d.locations);
-    if (d.organizations) setOrganizations(d.organizations);
-    if (d.volunteers) setVolunteers(d.volunteers);
-    if (d.activities) setActivities(d.activities);
-    if (d.registrations) setRegistrations(d.registrations);
-    if (d.reviews) setReviews(d.reviews);
-    if (d.volunteerEvaluations) setVolunteerEvaluations(d.volunteerEvaluations);
-    if (d.notifications) setNotifications(d.notifications);
-    if (d.feedbacks) setFeedbacks(d.feedbacks);
-    setSettings({ ...initialSystemSettings, ...d.settings });
-    if (d.skills) setSkills(d.skills);
-    if (d.roles) setRoles(d.roles);
-    if (d.users) setUsers(d.users);
-    if (d.organizationMembers) setOrganizationMembers(d.organizationMembers);
-    if (d.hourConfirmations) setHourConfirmations(d.hourConfirmations);
-    if (d.attendanceAdjustments) setAttendanceAdjustments(d.attendanceAdjustments);
-    if (d.auditLogs) setAuditLogs(d.auditLogs);
-  }, []);
 
   const apiFetch = useCallback((path, options = {}) => {
     const headers = { ...(options.headers || {}) };
@@ -175,13 +169,19 @@ export const AppProvider = ({ children }) => {
     return fetch(API_BASE + path, { ...options, headers });
   }, [authToken]);
 
-  const bootstrapRequest = useRef(null);
   const syncWithBackend = useCallback(async () => {
+    if (authToken !== sessionToken.current) return false;
     bootstrapRequest.current?.abort();
     const request = new AbortController();
     bootstrapRequest.current = request;
     try {
       const res = await apiFetch('/bootstrap', { signal: request.signal });
+      if (request.signal.aborted) return true;
+      if (res.status === 401 && authToken) {
+        setSession('guest', null);
+        showToast('Phiên đăng nhập đã thay đổi. Vui lòng đăng nhập lại.', 'info');
+        return false;
+      }
       if (!res.ok) throw new Error('Bootstrap failed');
       const { success, data } = await res.json();
       if (request.signal.aborted) return true;
@@ -194,7 +194,7 @@ export const AppProvider = ({ children }) => {
       setBackendOnline(false);
       return false;
     }
-  }, [apiFetch, applyBootstrapData]);
+  }, [apiFetch, applyBootstrapData, authToken, setSession, showToast]);
 
   useEffect(() => {
     const refresh = setTimeout(syncWithBackend, 0);
@@ -205,11 +205,9 @@ export const AppProvider = ({ children }) => {
   }, [syncWithBackend]);
 
   const logout = useCallback(() => {
-    setUserRole('guest');
-    setSessionUser(null);
-    setAuthToken('');
+    setSession('guest', null);
     showToast('Đã đăng xuất khỏi hệ thống', 'info');
-  }, [showToast]);
+  }, [setSession, showToast]);
 
   // Login handler with Backend API
   const login = async (email, password, expectedRole) => {
@@ -265,6 +263,7 @@ export const AppProvider = ({ children }) => {
     try {
       const res = await apiFetch(endpoint, { method, body: body === undefined ? undefined : JSON.stringify(body) });
       const data = await res.json().catch(() => null);
+      if (authToken !== sessionToken.current) return { success: false };
       if (!res.ok || !data?.success) {
         const error = data?.error || 'Máy chủ không thể hoàn tất thao tác. Vui lòng thử lại.';
         showToast(error, 'error');
@@ -434,11 +433,7 @@ export const AppProvider = ({ children }) => {
         toasts,
         backendOnline,
 
-        setUserRole,
-        setCurrentUser,
         setSession,
-        setVolunteers,
-        setOrganizations,
         syncWithBackend,
         login,
         logout,

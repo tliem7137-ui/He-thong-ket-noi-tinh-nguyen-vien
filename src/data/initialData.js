@@ -32,7 +32,6 @@ export const initialOrganizations = [
     licenseNumber: 'GP-892/BNV-2021',
     description: 'Chuyên các hoạt động phục hồi rừng, dọn sạch bãi biển và giáo dục lối sống xanh cho thanh niên.',
     website: 'https://greenlife.vn',
-    logo: 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?w=150&auto=format&fit=crop&q=80',
     status: 'active', // 'active', 'pending', 'locked'
     verifiedAt: '2025-01-15'
   },
@@ -47,7 +46,6 @@ export const initialOrganizations = [
     licenseNumber: 'CTD-334/QĐ-TW',
     description: 'Tổ chức các phong trào hiến máu nhân đạo, sơ cứu cộng đồng và cứu trợ bà con chịu ảnh hưởng bởi lũ lụt.',
     website: 'https://redcrossyouth.org.vn',
-    logo: 'https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?w=150&auto=format&fit=crop&q=80',
     status: 'active',
     verifiedAt: '2025-02-10'
   },
@@ -62,7 +60,6 @@ export const initialOrganizations = [
     licenseNumber: 'CLB-556/HSV-ĐHQG',
     description: 'Đưa giáo dục, thư viện sách và dạy học tin học tới trẻ em các điểm trường vùng sâu vùng xa Hà Giang, Lào Cai.',
     website: 'https://anhsangtrithuc.edu.vn',
-    logo: 'https://images.unsplash.com/photo-1497633762265-9d179a990aa6?w=150&auto=format&fit=crop&q=80',
     status: 'active',
     verifiedAt: '2025-03-01'
   },
@@ -77,7 +74,6 @@ export const initialOrganizations = [
     licenseNumber: 'ĐK-8812/UBND-DN',
     description: 'Chăm sóc và tặng quà cho người già neo đơn, trẻ mồ côi tại các trung tâm bảo trợ xã hội miền Trung.',
     website: 'https://ketnoitraitim.org',
-    logo: 'https://images.unsplash.com/photo-1532629345422-7515f3d16bb0?w=150&auto=format&fit=crop&q=80',
     status: 'pending', // Tổ chức mới đăng ký chờ admin duyệt!
     verifiedAt: null
   }
@@ -93,7 +89,6 @@ export const initialVolunteers = [
     address: 'Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
     skills: ['Sơ cấp cứu cơ bản', 'Giao tiếp tiếng Anh tốt', 'Chụp ảnh & Quay video', 'Nấu ăn tập thể'],
     interests: ['Bảo vệ Môi trường', 'Y tế & Sức khỏe', 'Giáo dục & Trẻ em'],
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
     status: 'approved', // 'approved', 'pending', 'locked'
     totalHours: 24, // Số giờ công đã tích lũy
     completedActivitiesCount: 4,
@@ -110,7 +105,6 @@ export const initialVolunteers = [
     address: 'Cầu Giấy, Hà Nội',
     skills: ['Dạy học Toán & Văn', 'Hoạt náo viên', 'Hậu cần sự kiện', 'Sử dụng máy tính thành thạo'],
     interests: ['Giáo dục & Trẻ em', 'Cứu trợ Khẩn cấp'],
-    avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150&auto=format&fit=crop&q=80',
     status: 'approved',
     totalHours: 36,
     completedActivitiesCount: 6,
@@ -127,7 +121,6 @@ export const initialVolunteers = [
     address: 'Sơn Trà, Đà Nẵng',
     skills: ['Kỹ năng bơi lội & cứu hộ nước', 'Lái xe B2', 'Thể lực tốt'],
     interests: ['Cứu trợ Khẩn cấp', 'Bảo vệ Môi trường'],
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
     status: 'approved',
     totalHours: 16,
     completedActivitiesCount: 2,
@@ -144,7 +137,6 @@ export const initialVolunteers = [
     address: 'Hải Châu, Đà Nẵng',
     skills: ['Vẽ tranh & thủ công mỹ thuật', 'Ca hát'],
     interests: ['Chăm sóc Người già & Khuyết tật'],
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80',
     status: 'pending', // Tài khoản mới chờ Admin duyệt!
     totalHours: 0,
     completedActivitiesCount: 0,

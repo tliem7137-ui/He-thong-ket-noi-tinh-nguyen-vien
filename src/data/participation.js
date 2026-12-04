@@ -90,7 +90,8 @@ export const recruitmentStatus = (activity, now = Date.now()) => {
     case 'OPEN':
     case 'RECRUITING':
     case 'FULL':
-      if (new Date(activity.registrationDeadline || activity.startDate).getTime() <= now) return 'expired';
+      if (new Date(activity.registrationDeadline || activity.startDate).getTime() <= now ||
+          new Date(activity.startDate).getTime() <= now) return 'expired';
       if (status === 'FULL' || (activity.volunteersApproved ?? 0) >= activity.volunteersNeeded) return 'full';
       return 'open';
     case 'ONGOING': return 'ongoing';

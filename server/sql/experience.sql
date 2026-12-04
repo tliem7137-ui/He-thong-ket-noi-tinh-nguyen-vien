@@ -14,9 +14,19 @@ IF COL_LENGTH('dbo.organizations', 'address') IS NULL
 IF COL_LENGTH('dbo.organizations', 'reject_reason') IS NULL
     ALTER TABLE dbo.organizations ADD reject_reason NVARCHAR(500) NULL;
 
+IF COL_LENGTH('dbo.organizations', 'organization_type') IS NULL
+    ALTER TABLE dbo.organizations ADD organization_type NVARCHAR(100) NULL;
+
 IF COL_LENGTH('dbo.users', 'archived_at') IS NULL
     ALTER TABLE dbo.users ADD archived_at DATETIME2 NULL;
 GO
+
+IF OBJECT_ID(N'dbo.volunteer_interests', N'U') IS NULL
+    CREATE TABLE dbo.volunteer_interests (
+        user_id INT NOT NULL REFERENCES dbo.volunteer_profiles(user_id),
+        category_id INT NOT NULL REFERENCES dbo.program_categories(category_id) ON DELETE CASCADE,
+        CONSTRAINT PK_volunteer_interests PRIMARY KEY (user_id, category_id)
+    );
 
 IF OBJECT_ID(N'dbo.program_locations', N'U') IS NULL
 BEGIN

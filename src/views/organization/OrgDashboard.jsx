@@ -2,6 +2,8 @@ import { applicationStatus, applicationStatusColor, applicationStatusLabel, enum
 import React, { useState } from 'react';
 import { useApp } from '../../context/useApp';
 import { useModalClose } from '../../hooks/useModalClose';
+import { useCurrentTime } from '../../hooks/useCurrentTime';
+import { DefaultAvatar } from '../../components/DefaultAvatar';
 import {
   Building,
   PlusCircle,
@@ -313,6 +315,7 @@ export const OrgDashboard = ({
   const { handleBackdropClick: handleCancelBackdrop } = useModalClose(!!cancelModalAct, closeCancelModal);
   const { handleBackdropClick: handleNotifyBackdrop } = useModalClose(!!selectedActForNotify, closeNotifyModal);
   const { handleBackdropClick: handleEvalBackdrop } = useModalClose(!!selectedVolForEval, closeEvalModal);
+  const now = useCurrentTime();
 
   // Filter activities belonging to current organization
   const orgActivities = activities.filter((a) => a.organizationId === currentUser?.id && !a.archived);
@@ -335,6 +338,12 @@ export const OrgDashboard = ({
   const myOrgMembers = organizationMembers.filter((m) => m.organization_id === currentUser?.id);
   const myOrgHourConfirmations = hourConfirmations.filter((h) => h.organization_id === currentUser?.id);
   const myOrgAdjustments = attendanceAdjustments.filter((adj) => orgActivityIds.includes(adj.program_id));
+  const unfinishedPrograms = new Set([
+    ...myOrgHourConfirmations.filter((item) => item.status === 'PENDING').map((item) => item.program_id),
+    ...myOrgAdjustments.filter((item) => item.status === 'PENDING').map((item) => item.program_id),
+    ...orgRegistrations.filter((reg) => reg.attendanceRecords?.some((record) => record.status === 'PRESENT' && !record.check_out))
+      .map((reg) => reg.activityId)
+  ]);
 
   const filteredOrgRegistrations = orgRegistrations.filter((reg) => {
     const q = regSearch.trim().toLowerCase();
@@ -412,13 +421,19 @@ export const OrgDashboard = ({
     if (result.success) closeCancelModal();
   };
 
-  const recordAttendance = (registration, status) => markShiftAttendance({
-    applicationId: registration.id,
-    shiftId: attendanceShift.shift_id,
-    status,
-    checkIn: status === 'PRESENT' ? attendanceShift.starts_at : null,
-    checkOut: status === 'PRESENT' ? attendanceShift.ends_at : null
-  });
+  const recordAttendance = (registration, record, status) => {
+    const end = new Date(attendanceShift.ends_at).getTime();
+    const checkout = record?.check_out || (end <= now || record?.status === 'PRESENT'
+      ? new Date(Math.min(end, now)).toISOString()
+      : null);
+    return markShiftAttendance({
+      applicationId: registration.id,
+      shiftId: attendanceShift.shift_id,
+      status,
+      checkIn: status === 'PRESENT' ? record?.check_in || attendanceShift.starts_at : null,
+      checkOut: status === 'PRESENT' ? checkout : null
+    });
+  };
 
   const handleEvalSubmit = async (e) => {
     e.preventDefault();
@@ -455,13 +470,9 @@ export const OrgDashboard = ({
         <div className="h-1.5 w-full vv-gold-underline" />
         <div className="p-6 sm:p-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-[#e8f2ed]">
-            <div className="flex items-center gap-4">
-              <img
-                src={currentUser?.logo || 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?w=150&auto=format&fit=crop&q=80'}
-                alt={currentUser?.name}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover ring-[3px] ring-[#1b5e3a] shadow-md"
-              />
-              <div>
+            <div className="flex min-w-0 items-center gap-4">
+              <DefaultAvatar organization className="size-16 sm:size-20 bg-[#e8f2ed] text-[#1b5e3a] ring-2 ring-[#1b5e3a]/25" />
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-xl sm:text-2xl font-bold text-[#0d530e]">
                     {currentUser?.name}
@@ -722,6 +733,10 @@ export const OrgDashboard = ({
               </div>
             ) : (
               orgActivities.map((act) => {
+                const hasStarted = new Date(act.startDate).getTime() <= now;
+                const hasEnded = new Date(act.endDate).getTime() <= now;
+                const registrationExpired = new Date(act.registrationDeadline).getTime() <= now;
+                const hasUnfinishedAttendance = unfinishedPrograms.has(act.id);
                 const statusBadge = getActivityStatusBadge(act);
                 const canEdit = ['DRAFT', 'OPEN', 'CLOSED'].includes(act.status);
 
@@ -804,15 +819,17 @@ export const OrgDashboard = ({
                         <>
                           <button
                             onClick={() => toggleActivityRecruiting(act.id)}
-                            className="px-3.5 py-1.5 text-xs bg-white hover:bg-[#f5f9f7] text-[#445447] font-semibold rounded-full border border-[#d2d2d7] cursor-pointer"
+                            disabled={act.status === 'CLOSED' && registrationExpired}
+                            className="px-3.5 py-1.5 text-xs bg-white hover:bg-[#f5f9f7] text-[#445447] font-semibold rounded-full border border-[#d2d2d7] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            {act.status === 'OPEN' ? 'Đóng Đăng Ký' : 'Mở Lại'}
+                            {act.status === 'OPEN' ? 'Đóng Đăng Ký' : registrationExpired ? 'Đã hết hạn đăng ký' : 'Mở Lại'}
                           </button>
                           <button
                             onClick={() => startActivity(act.id)}
-                            className="px-3.5 py-1.5 text-xs bg-[#1b5e3a] hover:bg-[#0d530e] text-white font-bold rounded-full cursor-pointer"
+                            disabled={!hasStarted}
+                            className="px-3.5 py-1.5 text-xs bg-[#1b5e3a] hover:bg-[#0d530e] text-white font-bold rounded-full cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            Bắt Đầu
+                            {hasStarted ? 'Bắt Đầu' : 'Chưa tới giờ bắt đầu'}
                           </button>
                         </>
                       )}
@@ -820,9 +837,10 @@ export const OrgDashboard = ({
                       {act.status === 'ONGOING' && (
                         <button
                           onClick={() => completeActivity(act.id)}
-                          className="px-3.5 py-1.5 text-xs bg-[#0d530e] hover:bg-[#1b5e3a] text-white font-bold rounded-full cursor-pointer"
+                          disabled={!hasEnded || hasUnfinishedAttendance}
+                          className="px-3.5 py-1.5 text-xs bg-[#0d530e] hover:bg-[#1b5e3a] text-white font-bold rounded-full cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Tổng Kết
+                          {!hasEnded ? 'Chưa tới giờ kết thúc' : hasUnfinishedAttendance ? 'Còn giờ công cần xử lý' : 'Tổng Kết'}
                         </button>
                       )}
 
@@ -1060,7 +1078,8 @@ export const OrgDashboard = ({
                   fullName: reg.volunteerName
                 };
                 const record = reg.attendanceRecords?.find((item) => item.shift_id === attendanceShift.shift_id);
-                const isAttendanceLocked = attendanceProgram.status !== 'ONGOING' || record?.hourConfirmation?.status === 'CONFIRMED';
+                const shiftHasStarted = new Date(attendanceShift.starts_at).getTime() <= now;
+                const isAttendanceLocked = attendanceProgram.status !== 'ONGOING' || !shiftHasStarted || record?.hourConfirmation?.status === 'CONFIRMED';
                 const isPresent = record?.status === 'PRESENT';
                 const isAbsent = record?.status === 'ABSENT';
 
@@ -1096,23 +1115,23 @@ export const OrgDashboard = ({
                       {isAttendanceLocked ? (
                         <span className="px-4 py-2 rounded-full text-xs font-semibold bg-white text-[#5a6b5c] border border-[#d2d2d7] flex items-center gap-1.5">
                           <Lock className="w-3.5 h-3.5 text-[#5a6b5c]" />
-                          <span>{record?.hourConfirmation?.status === 'CONFIRMED' ? 'Giờ ca đã xác nhận' : 'Chỉ điểm danh khi đang diễn ra'}</span>
+                          <span>{record?.hourConfirmation?.status === 'CONFIRMED' ? 'Giờ ca đã xác nhận' : !shiftHasStarted ? 'Chưa tới giờ ca' : 'Chỉ điểm danh khi đang diễn ra'}</span>
                         </span>
                       ) : (
                         <>
                           <button
-                            onClick={() => recordAttendance(reg, 'PRESENT')}
+                            onClick={() => recordAttendance(reg, record, 'PRESENT')}
                             className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                               isPresent
                                 ? 'bg-[#0d530e] text-white shadow-sm ring-2 ring-[#437b62]/40'
                                 : 'bg-white hover:bg-[#e8f2ed] text-[#0d530e] border border-[#0d530e]/35'
                             }`}
                           >
-                            ✓ Có Mặt
+                            {isPresent && !record?.check_out ? 'Ghi giờ ra' : '✓ Có Mặt'}
                           </button>
 
                           <button
-                            onClick={() => recordAttendance(reg, 'ABSENT')}
+                            onClick={() => recordAttendance(reg, record, 'ABSENT')}
                             className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                               isAbsent
                                 ? 'bg-rose-600 text-white shadow-sm ring-2 ring-rose-400'

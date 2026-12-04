@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/useApp';
+import { DefaultAvatar } from './DefaultAvatar';
 import { NotificationModal } from './NotificationModal';
 import {
   HeartHandshake,
@@ -136,20 +137,20 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
   return (
     <>
       <nav className="bg-white/98 backdrop-blur-md border-b border-[#0d530e]/10 shadow-[0_2px_12px_rgba(13,83,14,0.05)] sticky top-0 z-40 transition-all">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className={`max-w-7xl mx-auto ${isGuest ? 'px-4' : 'px-3'} sm:px-6 lg:px-8`}>
           <div className="flex items-center justify-between gap-2 min-h-16 lg:min-h-20 py-2">
             {/* Circular Emblem Logo matching Volunteer Vietnam */}
             <button type="button" className="flex items-center gap-2 cursor-pointer group shrink-0 text-left" onClick={handleLogoClick}>
-              <div className={`size-10 rounded-full bg-white border-2 border-[#0d530e] flex items-center justify-center text-[#0d530e] shadow-[0_4px_12px_rgba(13,83,14,0.12)] group-hover:bg-[#0d530e] group-hover:text-white transition-colors ${isGuest ? 'max-sm:size-8' : ''}`}>
+              <div className="size-8 sm:size-10 rounded-full bg-white border-2 border-[#0d530e] flex items-center justify-center text-[#0d530e] shadow-[0_4px_12px_rgba(13,83,14,0.12)] group-hover:bg-[#0d530e] group-hover:text-white transition-colors">
                 <HeartHandshake className="w-5 h-5" />
               </div>
               <div>
-                <span className={`text-lg font-bold text-[#0d530e] tracking-tight block leading-none ${isGuest ? 'max-sm:text-base' : ''}`}>
+                <span className="text-base sm:text-lg font-bold text-[#0d530e] tracking-tight block leading-none">
                   V-Connect
                 </span>
                 <span className={`text-[9.5px] uppercase font-semibold tracking-wider text-[#5a6b5c] mt-1 ${
-                  userRole === 'admin' || userRole === 'organization' ? 'hidden 2xl:block' : 'block'
-                } ${isGuest ? 'max-sm:hidden lg:max-xl:hidden' : ''}`}>
+                  userRole === 'admin' || userRole === 'organization' ? 'hidden 2xl:block' : 'hidden sm:block'
+                } ${isGuest ? 'lg:max-xl:hidden' : ''}`}>
                   Cổng Kết Nối Tình Nguyện
                 </span>
               </div>
@@ -199,7 +200,6 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                 </button>
               )}
 
-              {/* User Avatar & Dropdown or Pill CTAs */}
               {isGuest ? (
                 <div className="flex items-center gap-1 sm:gap-2.5">
                   <button
@@ -221,13 +221,9 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                     onClick={() => { setMobileMenuRole(null); setProfileDropdownOpen(!profileDropdownOpen); }}
                     aria-label="Tài khoản"
                     aria-expanded={profileDropdownOpen}
-                    className="flex items-center gap-2 p-1.5 pr-3 rounded-full hover:bg-[#f5f9f7] border border-transparent hover:border-[#0d530e]/15 transition-all cursor-pointer"
+                    className="flex min-h-10 items-center gap-1.5 px-2 sm:px-3 rounded-full text-xs font-semibold text-[#1f2d20] hover:bg-[#f5f9f7] border border-transparent hover:border-[#0d530e]/15 transition-all cursor-pointer"
                   >
-                    <img
-                      src={currentUser?.avatar || currentUser?.logo || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80'}
-                      alt="Avatar"
-                      className="w-8 h-8 rounded-full object-cover ring-2 ring-[#0d530e]/35"
-                    />
+                    <DefaultAvatar organization={userRole === 'organization'} className="size-8 bg-[#e8f2ed] text-[#0d530e] ring-1 ring-[#0d530e]/25" />
                     <div className="hidden 2xl:block text-left text-xs leading-tight">
                       <div className="font-semibold text-[#1f2d20] max-w-[96px] truncate">
                         {currentUser?.fullName || currentUser?.name || 'Quản Trị Viên'}
@@ -242,7 +238,7 @@ export const Navbar = ({ activeTab, setActiveTab, onOpenLogin, onOpenRegister, o
                           : 'Quản trị viên'}
                       </div>
                     </div>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#5a6b5c]" />
+                    <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-[#5a6b5c]" />
                   </button>
 
                   {/* Profile Dropdown */}

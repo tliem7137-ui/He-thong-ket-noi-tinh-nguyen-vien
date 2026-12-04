@@ -131,6 +131,7 @@ export const seedDatabase = async (forceReset = false) => {
         'applications',
         'program_status_history',
         'volunteer_skills',
+        'volunteer_interests',
         'program_requirements',
         'program_shifts',
         'programs',
