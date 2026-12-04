@@ -373,6 +373,9 @@ export const AppProvider = ({ children }) => {
       accept ? 'Đã chấp nhận vai trò Điều phối viên!' : 'Đã từ chối yêu cầu.'
     );
 
+  const removeCoordinator = (memberId) =>
+    postAction(`/organization-members/${memberId}/remove`, {}, 'Đã gỡ điều phối viên và gửi thông báo.');
+
   const publishActivity = (id) => postAction(`/activities/${id}/publish`, {}, 'Đã công bố chương trình (OPEN)!');
   const startActivity = (id) => postAction(`/activities/${id}/start`, {}, 'Chương trình đã chuyển sang Đang diễn ra (ONGOING)!');
 
@@ -467,6 +470,7 @@ export const AppProvider = ({ children }) => {
         inviteCoordinator,
         requestCoordinatorRole,
         respondCoordinatorMember,
+        removeCoordinator,
         updateUserStatus,
         updateUserRole,
         addSkill,

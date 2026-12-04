@@ -257,6 +257,7 @@ export const OrgDashboard = ({
     sendActivityNotificationToVolunteers,
     inviteCoordinator,
     respondCoordinatorMember,
+    removeCoordinator,
     decideHourConfirmation,
     decideAttendanceAdjustment
   } = useApp();
@@ -264,6 +265,8 @@ export const OrgDashboard = ({
   const [coordInviteEmail, setCoordInviteEmail] = useState('');
   const [coordInvitePos, setCoordInvitePos] = useState('Điều phối viên hiện trường');
   const [coordInviteNote, setCoordInviteNote] = useState('');
+  const [coordinatorToRemove, setCoordinatorToRemove] = useState(null);
+  const [removingCoordinator, setRemovingCoordinator] = useState(false);
 
   // Selected state for dialogs
   const [attendanceProgramId, setAttendanceProgramId] = useState('');
@@ -311,10 +314,23 @@ export const OrgDashboard = ({
     setEvalComment('Bạn tham gia rất nhiệt tình và trách nhiệm.');
   };
 
+  const closeRemoveCoordinator = () => {
+    if (!removingCoordinator) setCoordinatorToRemove(null);
+  };
+
+  const confirmRemoveCoordinator = async () => {
+    if (!coordinatorToRemove || removingCoordinator) return;
+    setRemovingCoordinator(true);
+    const result = await removeCoordinator(coordinatorToRemove.member_id);
+    setRemovingCoordinator(false);
+    if (result.success) setCoordinatorToRemove(null);
+  };
+
   const { handleBackdropClick: handleDecisionBackdrop } = useModalClose(!!registrationDecision, closeRegistrationDecision);
   const { handleBackdropClick: handleCancelBackdrop } = useModalClose(!!cancelModalAct, closeCancelModal);
   const { handleBackdropClick: handleNotifyBackdrop } = useModalClose(!!selectedActForNotify, closeNotifyModal);
   const { handleBackdropClick: handleEvalBackdrop } = useModalClose(!!selectedVolForEval, closeEvalModal);
+  const { handleBackdropClick: handleRemoveCoordinatorBackdrop } = useModalClose(!!coordinatorToRemove, closeRemoveCoordinator);
   const now = useCurrentTime();
 
   // Filter activities belonging to current organization
@@ -1329,6 +1345,15 @@ export const OrgDashboard = ({
                     </button>
                   </div>
                 )}
+                {m.role_code === 'COORDINATOR' && m.request_status === 'ACTIVE' && m.is_active && (
+                  <button
+                    type="button"
+                    onClick={() => setCoordinatorToRemove(m)}
+                    className="self-start sm:self-auto shrink-0 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold cursor-pointer"
+                  >
+                    Gỡ điều phối viên
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -1343,6 +1368,25 @@ export const OrgDashboard = ({
           onSaveProfile={updateOrgProfile}
           onChangePassword={changePassword}
         />
+      )}
+
+      {coordinatorToRemove && (
+        <div onClick={handleRemoveCoordinatorBackdrop} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d1f16]/65 backdrop-blur-xs">
+          <div role="dialog" aria-modal="true" aria-labelledby="remove-coordinator-title" aria-describedby="remove-coordinator-description" className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl border border-[#0d530e]/15 space-y-4 text-xs animate-scale-up">
+            <h4 id="remove-coordinator-title" className="font-bold text-sm text-[#1f2d20]">Gỡ điều phối viên</h4>
+            <p id="remove-coordinator-description" className="text-[#5a6b5c]">
+              <strong>{coordinatorToRemove.full_name}</strong> sẽ mất quyền điều phối tại tổ chức của bạn và nhận thông báo trong V-Connect.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={removingCoordinator} onClick={closeRemoveCoordinator} className="px-4 py-2 text-[#5a6b5c] hover:text-[#1f2d20] font-semibold cursor-pointer disabled:opacity-50">
+                Hủy
+              </button>
+              <button type="button" disabled={removingCoordinator} onClick={confirmRemoveCoordinator} className="px-4 py-2 rounded-full bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                {removingCoordinator ? 'Đang gỡ...' : 'Xác nhận gỡ'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Registration Decision Modal */}
