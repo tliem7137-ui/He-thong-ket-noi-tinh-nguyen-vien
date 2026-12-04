@@ -4,6 +4,7 @@ import { useApp } from '../../context/useApp';
 import { ActivityCard } from '../../components/ActivityCard';
 import { RegistrationActions } from '../../components/RegistrationActions';
 import { CertificateModal } from '../../components/CertificateModal';
+import { DefaultAvatar } from '../../components/DefaultAvatar';
 import {
   Award,
   Calendar,
@@ -168,6 +169,10 @@ const VolunteerProfileSection = ({ currentUser, skills, onSaveProfile, onChangeP
               className="vv-input w-full p-2.5"
             />
           </div>
+
+          {currentUser?.interests?.length > 0 && (
+            <p className="text-xs text-[#5a6b5c]"><strong>Lĩnh vực quan tâm</strong> · {currentUser.interests.join(', ')}</p>
+          )}
 
           <button
             type="submit" disabled={profileSaving}
@@ -382,13 +387,9 @@ export const VolunteerDashboard = ({
         <div className="h-1.5 w-full vv-cta-banner" />
         <div className="p-6 sm:p-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-[#e8f2ed]">
-            <div className="flex items-center gap-4">
-              <img
-                src={currentUser?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
-                alt={currentUser?.fullName}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover ring-[3px] ring-[#0d530e] shadow-md"
-              />
-              <div>
+            <div className="flex min-w-0 items-center gap-4">
+              <DefaultAvatar className="size-16 sm:size-20 bg-[#e8f2ed] text-[#0d530e] ring-2 ring-[#0d530e]/25" />
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-xl sm:text-2xl font-bold text-[#0d530e]">
                     {currentUser?.fullName}
@@ -401,7 +402,7 @@ export const VolunteerDashboard = ({
                     {['ACTIVE', 'APPROVED'].includes(currentUser?.status?.toUpperCase()) ? '✓ Đã Xác Thực' : '⏳ Chờ Duyệt'}
                   </span>
                 </div>
-                <p className="text-xs text-[#5a6b5c] mt-1">{currentUser?.email} • {currentUser?.phone}</p>
+                <p className="text-xs text-[#5a6b5c] mt-1 break-words">{currentUser?.email} • {currentUser?.phone}</p>
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   {currentUser?.skills?.map((s) => (
                     <span key={s} className="bg-[#f5f9f7] text-[#2d5543] border border-[#0d530e]/12 px-2.5 py-0.5 rounded-full text-[10px] font-semibold">

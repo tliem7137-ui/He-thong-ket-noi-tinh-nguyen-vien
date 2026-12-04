@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/useApp';
 import { applicationStatus, enumLabel, formatDateVN, formatTimeVN } from '../../data/participation';
 import { useModalClose } from '../../hooks/useModalClose';
+import { useCurrentTime } from '../../hooks/useCurrentTime';
 import {
   ClipboardCheck,
   Clock,
@@ -25,7 +26,8 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
     hourConfirmations,
     attendanceAdjustments,
     markShiftAttendance,
-    requestAttendanceAdjustment
+    requestAttendanceAdjustment,
+    showToast
   } = useApp();
 
   const [selectedProgramId, setSelectedProgramId] = useState('');
@@ -41,6 +43,7 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
     if (!submitting) setAdjustModal(null);
   };
   const { handleBackdropClick } = useModalClose(Boolean(adjustModal), closeAdjust);
+  const now = useCurrentTime();
 
   // Các tổ chức mà Điều phối viên này đang hoạt động
   const myMemberships = useMemo(
@@ -117,17 +120,28 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
   };
 
   const isOngoing = activeProgram?.status?.toUpperCase() === 'ONGOING';
+  const shiftHasStarted = new Date(activeShift?.starts_at).getTime() <= now;
+  const scheduledCheckout = new Date(activeShift?.ends_at).getTime() <= now ? activeShift.ends_at : null;
 
-  const handleMark = async (reg, status) => {
-    if (!activeShift || !isOngoing) return;
+  const handleMark = async (reg, attendance, status) => {
+    if (!activeShift || !isOngoing || !shiftHasStarted) return;
     const key = `${reg.id}_${activeShift.shift_id}`;
     const custom = timeInputs[key] || {};
+    const checkIn = custom.checkIn ? new Date(custom.checkIn + '+07:00') : new Date(attendance?.check_in || activeShift.starts_at);
+    const defaultCheckout = attendance?.check_out || scheduledCheckout;
+    const checkOut = custom.checkOut === undefined
+      ? defaultCheckout && new Date(defaultCheckout)
+      : custom.checkOut && new Date(custom.checkOut + '+07:00');
+    if (status === 'PRESENT' && (+checkIn > Date.now() || (checkOut && +checkOut > Date.now()))) {
+      showToast('Giờ vào và giờ ra không thể nằm trong tương lai.', 'error');
+      return;
+    }
     await markShiftAttendance({
       applicationId: reg.id,
       shiftId: activeShift.shift_id,
       status,
-      checkIn: status === 'PRESENT' ? custom.checkIn ? new Date(custom.checkIn + '+07:00').toISOString() : activeShift.starts_at : null,
-      checkOut: status === 'PRESENT' ? custom.checkOut ? new Date(custom.checkOut + '+07:00').toISOString() : activeShift.ends_at : null
+      checkIn: status === 'PRESENT' ? checkIn.toISOString() : null,
+      checkOut: status === 'PRESENT' && checkOut ? checkOut.toISOString() : null
     });
   };
 
@@ -136,7 +150,7 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
     setAdjustModal(att);
     setAdjForm({
       checkIn: formatLocalInput(att.check_in || att.shift_starts_at),
-      checkOut: formatLocalInput(att.check_out || att.shift_ends_at),
+      checkOut: formatLocalInput(att.check_out || (new Date(att.shift_ends_at).getTime() <= now ? att.shift_ends_at : null)),
       reason: ''
     });
   };
@@ -148,6 +162,10 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
     const checkOut = new Date(adjForm.checkOut + '+07:00');
     if (!(checkOut > checkIn)) {
       setAdjustError('Giờ ra phải sau giờ vào.');
+      return;
+    }
+    if (+checkOut > Date.now()) {
+      setAdjustError('Giờ điều chỉnh không thể nằm trong tương lai.');
       return;
     }
     const reason = adjForm.reason.trim();
@@ -377,9 +395,9 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
                 const key = `${reg.id}_${activeShift?.shift_id}`;
                 const custom = timeInputs[key] || {};
                 const attendanceLocked = att?.hourConfirmation?.status?.toUpperCase() === 'CONFIRMED';
-                const markDisabled = !isOngoing || attendanceLocked;
+                const markDisabled = !isOngoing || !shiftHasStarted || attendanceLocked;
                 const defaultIn = formatLocalInput(att?.check_in || activeShift?.starts_at);
-                const defaultOut = formatLocalInput(att?.check_out || activeShift?.ends_at);
+                const defaultOut = formatLocalInput(att?.check_out || scheduledCheckout);
 
                 return (
                   <div key={reg.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -429,7 +447,7 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
 
                       <button
                         disabled={markDisabled}
-                        onClick={() => handleMark(reg, 'PRESENT')}
+                        onClick={() => handleMark(reg, att, 'PRESENT')}
                         className="vv-btn-forest px-3 py-1.5 font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -437,7 +455,7 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
                       </button>
                       <button
                         disabled={markDisabled}
-                        onClick={() => handleMark(reg, 'ABSENT')}
+                        onClick={() => handleMark(reg, att, 'ABSENT')}
                         className="px-3 py-1.5 rounded-full bg-rose-700 hover:bg-rose-800 text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <XCircle className="w-3.5 h-3.5" />
@@ -445,7 +463,7 @@ export const CoordinatorDashboard = ({ activeSubTab = 'overview', setActiveSubTa
                       </button>
                       {markDisabled && (
                         <p className="basis-full text-[#5a6b5c]">
-                          {attendanceLocked ? 'Giờ tình nguyện của ca này đã được xác nhận.' : 'Chỉ có thể điểm danh khi chương trình đang diễn ra.'}
+                          {attendanceLocked ? 'Giờ tình nguyện của ca này đã được xác nhận.' : !shiftHasStarted ? 'Chưa tới giờ ca.' : 'Chỉ có thể điểm danh khi chương trình đang diễn ra.'}
                         </p>
                       )}
                       {att && isOngoing && (

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/useApp';
 import { useModalClose } from '../../hooks/useModalClose';
 import { ActivityCard } from '../../components/ActivityCard';
+import { DefaultAvatar } from '../../components/DefaultAvatar';
 import { StoriesGuest } from './StoriesGuest';
 import {
   Search,
@@ -14,7 +15,6 @@ import {
   CheckCircle2,
   Calendar,
   Compass,
-  Building2,
   X
 } from 'lucide-react';
 
@@ -351,11 +351,7 @@ export const HomeGuest = ({ tabSelection, onSelectActivity, onOpenRegister, onOp
                     >
                       <div>
                         <div className="flex items-center gap-3.5 mb-3.5">
-                          {org.logo ? (
-                            <img src={org.logo} alt="" className="size-12 rounded-full object-cover ring-2 ring-[#eaae1a]/70 shrink-0" />
-                          ) : (
-                            <span className="size-12 rounded-full grid place-items-center bg-white/15 text-[#f6c453] ring-2 ring-[#eaae1a]/70 shrink-0"><Building2 className="size-5" /></span>
-                          )}
+                          <DefaultAvatar organization className="size-12 bg-white/15 text-[#f6c453] ring-2 ring-[#eaae1a]/70" />
                           <div className="min-w-0">
                             <h4 className="font-bold text-sm text-white line-clamp-1">{org.name}</h4>
                             <span className="text-[11px] text-[#f6c453] font-medium flex items-center gap-1 mt-0.5">

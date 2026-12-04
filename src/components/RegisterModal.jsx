@@ -9,10 +9,11 @@ import {
 const SCREEN = { FORM: 'form', OTP: 'otp', SUCCESS: 'success' };
 
 export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
-  const { categories, setVolunteers, setOrganizations, syncWithBackend } = useApp();
+  const { categories, skills } = useApp();
 
   const [accountType, setAccountType] = useState('volunteer');
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorField, setErrorField] = useState('');
   const [loading, setLoading] = useState(false);
   const [screen, setScreen] = useState(SCREEN.FORM);
   const [successInfo, setSuccessInfo] = useState(null);
@@ -52,6 +53,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
   const resetAll = useCallback(() => {
     setScreen(SCREEN.FORM);
     setErrorMsg('');
+    setErrorField('');
     setOtp('');
     setOtpError('');
     setPendingData(null);
@@ -74,6 +76,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
     if (type === accountType) return;
     setAccountType(type);
     setErrorMsg('');
+    setErrorField('');
     setPassword('');
     setConfirmPassword('');
     if (formRef.current) formRef.current.scrollTop = 0;
@@ -81,27 +84,38 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
 
   if (!isOpen) return null;
 
+  const availableSkills = skills.filter((skill) => skill.isActive && !volSkills.some((selected) => selected.id === skill.id));
+
   const handleAddSkill = () => {
-    if (volNewSkill.trim() && !volSkills.includes(volNewSkill.trim())) {
-      setVolSkills([...volSkills, volNewSkill.trim()]);
-      setVolNewSkill('');
-    }
+    const skill = availableSkills.find(({ id }) => String(id) === volNewSkill);
+    if (!skill) return;
+    setVolSkills([...volSkills, skill]);
+    setVolNewSkill('');
   };
 
-  const handleRemoveSkill = (skill) => setVolSkills(volSkills.filter((s) => s !== skill));
+  const handleRemoveSkill = (id) => setVolSkills(volSkills.filter((skill) => skill.id !== id));
 
-  const toggleInterest = (interestName) => {
-    if (volInterests.includes(interestName)) {
-      setVolInterests(volInterests.filter((i) => i !== interestName));
+  const toggleInterest = (id) => {
+    if (volInterests.includes(id)) {
+      setVolInterests(volInterests.filter((i) => i !== id));
     } else {
-      setVolInterests([...volInterests, interestName]);
+      setVolInterests([...volInterests, id]);
     }
   };
+
+  const fieldError = (field) => errorField === field ? (
+    <p id={`register-error-${field}`} role="alert" className="mt-1 text-xs text-rose-700">{errorMsg}</p>
+  ) : null;
+
+  const fieldErrorProps = (field) => errorField === field
+    ? { 'aria-invalid': true, 'aria-describedby': `register-error-${field}` }
+    : {};
 
   // Step 1: Validate form then go to OTP screen
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setErrorField('');
 
     if (password.length < 6) {
       setErrorMsg('Mật khẩu phải có ít nhất 6 ký tự.');
@@ -122,8 +136,8 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
           phone: volPhone,
           dob: volDob,
           address: volAddress,
-          skills: volSkills,
-          interests: volInterests,
+          skillIds: volSkills.map((skill) => skill.id),
+          interestIds: volInterests,
           bio: volBio
         }
       : {
@@ -152,7 +166,8 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
         setPendingData(formData);
         setScreen(SCREEN.OTP);
       } else {
-        setErrorMsg(data.error || 'Email này đã được sử dụng hoặc thông tin không hợp lệ.');
+        setErrorField(data.field || '');
+        setErrorMsg(data.error || 'Vui lòng kiểm tra lại thông tin đăng ký.');
       }
     } catch {
       setLoading(false);
@@ -176,14 +191,16 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
       setOtpLoading(false);
       if (res.ok && data.success) {
         if (accountType === 'volunteer' && data.volunteer) {
-          setVolunteers((prev) => [data.volunteer, ...prev]);
           setSuccessInfo({ type: 'volunteer', name: data.volunteer.fullName, email: data.volunteer.email });
         } else {
-          if (data.organization) setOrganizations((prev) => [data.organization, ...prev]);
           setSuccessInfo({ type: 'organization', name: pendingData.name, email: pendingData.email });
         }
-        syncWithBackend();
         setScreen(SCREEN.SUCCESS);
+      } else if (data.field) {
+        setErrorField(data.field);
+        setErrorMsg(data.error);
+        setOtp('');
+        setScreen(SCREEN.FORM);
       } else {
         setOtpError(
           data.error === 'invalid_otp'
@@ -338,7 +355,7 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
               </button>
             </div>
 
-            {errorMsg && (
+            {errorMsg && !['email', 'phone', 'licenseNumber'].includes(errorField) && (
               <div className="mx-5 mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
@@ -367,22 +384,26 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                       <input
                         type="email"
                         required
+                        {...fieldErrorProps('email')}
                         value={volEmail}
                         onChange={(e) => setVolEmail(e.target.value)}
                         placeholder="email@example.com"
                         className="vv-input w-full p-2.5"
                       />
+                      {fieldError('email')}
                     </div>
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Số điện thoại *</label>
                       <input
                         type="tel"
                         required
+                        {...fieldErrorProps('phone')}
                         value={volPhone}
                         onChange={(e) => setVolPhone(e.target.value)}
                         placeholder="0987654321"
                         className="vv-input w-full p-2.5"
                       />
+                      {fieldError('phone')}
                     </div>
                   </div>
 
@@ -444,31 +465,28 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                   <div>
                     <label className="block font-semibold text-[#1f2d20] mb-1">Kỹ năng sở trường</label>
                     <div className="flex flex-wrap gap-1.5 mb-2">
-                      {volSkills.map((s) => (
-                        <span key={s} className="bg-[#e8f2ed] text-[#0d530e] px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 border border-[#0d530e]/15">
-                          {s}
-                          <button type="button" onClick={() => handleRemoveSkill(s)} className="text-[#437b62] hover:text-[#0d530e] cursor-pointer">×</button>
+                      {volSkills.map(({ id, name }) => (
+                        <span key={id} className="bg-[#e8f2ed] text-[#0d530e] px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 border border-[#0d530e]/15">
+                          {name}
+                          <button type="button" aria-label={`Bỏ kỹ năng ${name}`} onClick={() => handleRemoveSkill(id)} className="text-[#437b62] hover:text-[#0d530e] cursor-pointer">×</button>
                         </span>
                       ))}
                     </div>
                     <div className="flex gap-2">
-                      <input
-                        type="text"
+                      <select
+                        aria-label="Chọn kỹ năng"
                         value={volNewSkill}
                         onChange={(e) => setVolNewSkill(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddSkill();
-                          }
-                        }}
-                        placeholder="Thêm kỹ năng: Sơ cấp cứu, Dạy học, Tiếng Anh..."
-                        className="vv-input flex-1 px-3 py-2 text-xs"
-                      />
+                        className="vv-input min-w-0 flex-1 px-3 py-2 text-xs"
+                      >
+                        <option value="">Chọn kỹ năng</option>
+                        {availableSkills.map((skill) => <option key={skill.id} value={skill.id}>{skill.name}</option>)}
+                      </select>
                       <button
                         type="button"
                         onClick={handleAddSkill}
-                        className="vv-btn-forest px-4 py-2 font-semibold cursor-pointer"
+                        disabled={!volNewSkill}
+                        className="vv-btn-forest px-4 py-2 font-semibold cursor-pointer disabled:opacity-50"
                       >
                         Thêm
                       </button>
@@ -478,19 +496,19 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                   <div>
                     <label className="block font-semibold text-[#1f2d20] mb-1">Lĩnh vực thiện nguyện quan tâm</label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {categories.map((c) => (
+                      {categories.filter((category) => category.isActive).map((c) => (
                         <label
                           key={c.id}
                           className={`p-2 rounded-xl border text-[11px] font-medium flex items-center gap-2 cursor-pointer transition-colors ${
-                            volInterests.includes(c.name)
+                            volInterests.includes(c.id)
                               ? 'bg-[#e8f2ed] border-[#0d530e]/35 text-[#0d530e]'
                               : 'bg-[#fbfbfd] border-[#d2d2d7] text-[#555555]'
                           }`}
                         >
                           <input
                             type="checkbox"
-                            checked={volInterests.includes(c.name)}
-                            onChange={() => toggleInterest(c.name)}
+                            checked={volInterests.includes(c.id)}
+                            onChange={() => toggleInterest(c.id)}
                             className="rounded accent-[#0d530e]"
                           />
                           <span className="truncate">{c.name}</span>
@@ -543,11 +561,13 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                       <input
                         type="text"
                         required
+                        {...fieldErrorProps('licenseNumber')}
                         value={orgLicense}
                         onChange={(e) => setOrgLicense(e.target.value)}
                         placeholder="GP-892/BNV-2021 hoặc QĐ-CLB..."
                         className="vv-input w-full p-2.5"
                       />
+                      {fieldError('licenseNumber')}
                     </div>
                   </div>
 
@@ -568,11 +588,13 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                       <input
                         type="tel"
                         required
+                        {...fieldErrorProps('phone')}
                         value={orgPhone}
                         onChange={(e) => setOrgPhone(e.target.value)}
                         placeholder="02839998888"
                         className="vv-input w-full p-2.5"
                       />
+                      {fieldError('phone')}
                     </div>
                   </div>
 
@@ -582,11 +604,13 @@ export const RegisterModal = ({ isOpen, onClose, onSwitchToLogin }) => {
                       <input
                         type="email"
                         required
+                        {...fieldErrorProps('email')}
                         value={orgEmail}
                         onChange={(e) => setOrgEmail(e.target.value)}
                         placeholder="contact@organization.org"
                         className="vv-input w-full p-2.5"
                       />
+                      {fieldError('email')}
                     </div>
                     <div>
                       <label className="block font-semibold text-[#1f2d20] mb-1">Website / Fanpage</label>

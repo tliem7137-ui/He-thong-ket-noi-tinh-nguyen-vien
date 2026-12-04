@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/useApp';
 import { useModalClose } from '../hooks/useModalClose';
+import { formatDateVN, formatTimeVN } from '../data/participation';
 import { X, Plus, Edit3, Award, Users, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 
 const asLocalInput = (value) => {
   if (!value) return '';
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  return `${formatDateVN(value).split('/').reverse().join('-')}T${formatTimeVN(value)}`;
 };
 
 const OrgActivityForm = ({ editingActivity, onClose }) => {
@@ -43,8 +43,8 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
     e.preventDefault();
     setErrorMsg('');
 
-    const start = new Date(startDate);
-    const end = new Date(endDate);
+    const start = new Date(startDate + '+07:00');
+    const end = new Date(endDate + '+07:00');
     if (!(end > start)) {
       setErrorMsg('Thời gian kết thúc phải diễn ra sau thời gian bắt đầu!');
       return;
@@ -54,7 +54,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
       return;
     }
 
-    const registrationDeadline = deadline ? new Date(deadline) : new Date(start.getTime() - 86400000);
+    const registrationDeadline = deadline ? new Date(deadline + '+07:00') : new Date(start.getTime() - 86400000);
     if (!(registrationDeadline < start) || !location || !category) {
       setErrorMsg('Chọn lĩnh vực, địa điểm và đặt hạn đăng ký trước giờ bắt đầu.');
       return;
@@ -62,6 +62,16 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
 
     if ((!isEditing || editingActivity.status === 'DRAFT') && registrationDeadline <= new Date()) {
       setErrorMsg('Hạn đăng ký của chương trình gửi duyệt phải ở trong tương lai.');
+      return;
+    }
+
+    const existingShifts = editingActivity?.shifts ?? [];
+    const defaultShift = existingShifts.length === 1 &&
+      +new Date(existingShifts[0].starts_at) === +new Date(editingActivity.startDate) &&
+      +new Date(existingShifts[0].ends_at) === +new Date(editingActivity.endDate);
+    const scheduledHours = existingShifts.length && !defaultShift ? editingActivity.hoursEarned : (end - start) / 3600000;
+    if (Number(minHours) > scheduledHours) {
+      setErrorMsg('Số giờ tối thiểu không thể vượt tổng thời lượng có thể tham gia.');
       return;
     }
 
@@ -228,7 +238,7 @@ const OrgActivityForm = ({ editingActivity, onClose }) => {
           <label className="block font-semibold text-[#1f2d20] mb-1" htmlFor="program-deadline">Hạn đăng ký</label>
           <input id="program-deadline" type="datetime-local" value={deadline}
             onChange={(e) => setDeadline(e.target.value)} className="vv-input w-full p-2.5" />
-          <p className="mt-1 text-[#5a6b5c]">Mặc định 24 giờ trước khi bắt đầu.</p>
+          <p className="mt-1 text-[#5a6b5c]">Thời gian theo giờ Việt Nam. Hạn mặc định là 24 giờ trước khi bắt đầu.</p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
