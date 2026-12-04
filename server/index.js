@@ -727,7 +727,10 @@ app.get('/api/bootstrap', async (req, res) => {
         roles: roleRes.recordset,
         users: admin ? userRes.recordset : [],
         organizations,
-        organizationMembers: memRes.recordset,
+        organizationMembers: memRes.recordset.map((member) => ({
+          ...member,
+          request_status: !member.is_active && member.ended_at ? 'REMOVED' : member.request_status
+        })),
         volunteers,
         activities,
         registrations,
@@ -1192,6 +1195,26 @@ app.post('/api/organization-members/request', requireRole('volunteer', 'coordina
   }
 });
 
+// Lock the user's role first so approvals and removals in different organizations serialize.
+const lockOrganizationMember = async (tx, memberId, organizationId = null) => {
+  const { recordset } = await new sql.Request(tx)
+    .input('mid', sql.Int, memberId)
+    .input('oid', sql.Int, organizationId)
+    .query(`DECLARE @uid INT, @role_code VARCHAR(30);
+      SELECT @uid = user_id FROM dbo.organization_members
+      WHERE member_id = @mid AND (@oid IS NULL OR organization_id = @oid);
+
+      SELECT @role_code = r.role_code FROM dbo.user_roles ur WITH (UPDLOCK, HOLDLOCK)
+      JOIN dbo.roles r ON r.role_id = ur.role_id
+      WHERE ur.user_id = @uid;
+
+      SELECT m.*, o.organization_name, @role_code AS role_code
+      FROM dbo.organization_members m WITH (UPDLOCK, HOLDLOCK)
+      JOIN dbo.organizations o ON o.organization_id = m.organization_id
+      WHERE m.member_id = @mid AND m.user_id = @uid AND @role_code IS NOT NULL;`);
+  return recordset[0];
+};
+
 // Chấp nhận hoặc từ chối lời mời / đơn xin làm Điều phối viên
 app.post('/api/organization-members/:id/respond', requireAuth, async (req, res) => {
   const { accept } = req.body; // true | false
@@ -1200,12 +1223,7 @@ app.post('/api/organization-members/:id/respond', requireAuth, async (req, res) 
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    const mRes = await new sql.Request(tx).input('mid', sql.Int, memberId)
-      .query(`SELECT m.*, r.role_code
-        FROM dbo.organization_members m WITH (UPDLOCK, HOLDLOCK)
-        JOIN dbo.user_roles ur ON ur.user_id = m.user_id JOIN dbo.roles r ON r.role_id = ur.role_id
-        WHERE m.member_id = @mid`);
-    const mem = mRes.recordset[0];
+    const mem = await lockOrganizationMember(tx, memberId);
     if (!mem) {
       await tx.rollback();
       return res.status(404).json({ success: false, error: 'Không tìm thấy yêu cầu nhân sự' });
@@ -1255,6 +1273,62 @@ app.post('/api/organization-members/:id/respond', requireAuth, async (req, res) 
   } catch (err) {
     await tx.rollback();
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/organization-members/:id/remove', requireRole('organization'), async (req, res) => {
+  const memberId = Number(req.params.id);
+  if (!Number.isInteger(memberId) || memberId < 1 || memberId > 2147483647) {
+    return res.status(400).json({ success: false, error: 'Mã thành viên không hợp lệ.' });
+  }
+
+  const pool = await getPool();
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const member = await lockOrganizationMember(tx, memberId, req.auth.id);
+    if (!member) {
+      await tx.rollback();
+      return res.status(404).json({ success: false, error: 'Không tìm thấy thành viên của tổ chức.' });
+    }
+    if (!member.is_active && member.ended_at) {
+      await tx.rollback();
+      return res.json({ success: true });
+    }
+    if (!member.is_active || member.request_status !== 'ACTIVE' || member.role_code !== 'COORDINATOR') {
+      await tx.rollback();
+      return res.status(409).json({ success: false, error: 'Chỉ có thể gỡ điều phối viên đang hoạt động.' });
+    }
+
+    await tx.request().input('mid', sql.Int, memberId).input('uid', sql.Int, member.user_id)
+      .query(`UPDATE dbo.organization_members
+        SET is_active = 0, ended_at = SYSUTCDATETIME()
+        WHERE member_id = @mid;
+
+        UPDATE dbo.user_roles
+        SET role_id = (SELECT role_id FROM dbo.roles WHERE role_code = 'VOLUNTEER'),
+            assigned_at = SYSUTCDATETIME()
+        WHERE user_id = @uid AND NOT EXISTS (
+          SELECT 1 FROM dbo.organization_members WHERE user_id = @uid AND is_active = 1
+        );`);
+
+    await createNotificationSql(tx, {
+      userId: member.user_id,
+      title: 'Bạn đã được gỡ khỏi vai trò Điều phối viên',
+      message: `${member.organization_name} đã gỡ bạn khỏi đội ngũ Điều phối viên của tổ chức.`
+    });
+    await writeAuditLog(tx, {
+      actorId: req.auth.userId,
+      action: 'REMOVE_COORDINATOR',
+      resourceType: 'ORGANIZATION_MEMBER',
+      resourceId: memberId
+    });
+
+    await tx.commit();
+    res.json({ success: true });
+  } catch (err) {
+    await tx.rollback();
+    throw err;
   }
 });
 
